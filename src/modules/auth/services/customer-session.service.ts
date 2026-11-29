@@ -266,16 +266,4 @@ export class CustomerSessionService {
       customerId: session.customer_id,
     });
   }
-
-  // ---------- fon tozalash ----------
-
-  async cleanup(): Promise<{ sessions: number; events: number }> {
-    const sessions = await this.prisma.customer_session.deleteMany({
-      where: { expires_at: { lt: new Date(Date.now() - 7 * DAY_MS) } },
-    });
-    const events = await this.prisma.customer_auth_event.deleteMany({
-      where: { created_at: { lt: new Date(Date.now() - 90 * DAY_MS) } },
-    });
-    return { sessions: sessions.count, events: events.count };
-  }
 }

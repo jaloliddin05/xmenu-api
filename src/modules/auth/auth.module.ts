@@ -34,7 +34,6 @@ import { StaffSessionService } from './services/staff-session.service';
 import { StaffPasswordService } from './services/staff-password.service';
 import { StaffInvitationService } from './services/staff-invitation.service';
 import { StaffLoginThrottleService } from './services/staff-login-throttle.service';
-import { CustomerCleanupService } from './services/customer-cleanup.service';
 import { RateLimitService } from './services/rate-limit.service';
 import { MiniAppModule } from './mini-app.module';
 import { TelegramVerificationService } from './services/telegram-verification.service';
@@ -100,7 +99,6 @@ import { PushModule } from '../push/push.module';
     CustomerTokenService,
     CustomerAuthEventService,
     StaffAuthEventService,
-    CustomerCleanupService,
     RateLimitService,
     TelegramVerificationService,
     { provide: TELEGRAM_UPDATE_QUEUE, useClass: BullTelegramUpdateQueue },

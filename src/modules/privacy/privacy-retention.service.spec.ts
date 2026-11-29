@@ -29,6 +29,8 @@ function setup(c: Partial<Record<string, number[]>> = {}) {
     customer_order: table(c.orders ?? []),
     staff_auth_event: table(c.events ?? []),
     staff_session: table(c.sessions ?? []),
+    customer_auth_event: table(c.guestEvents ?? []),
+    customer_session: table(c.guestSessions ?? []),
     application: table(c.applications ?? []),
     staff_push_subscription: table(c.pushSubscriptions ?? []),
   };
@@ -91,6 +93,25 @@ describe('PrivacyRetentionService.run', () => {
     );
   });
 
+  it('deletes the guest sign-in log after 90 days and guest sessions 7 days after they expired', async () => {
+    const { prisma, service } = setup({ guestEvents: [2], guestSessions: [5] });
+    const r = await service.run(now, {});
+    expect(r).toMatchObject({ customerAuthEvents: 2, customerSessions: 5 });
+    const lt = (t: { findMany: jest.Mock }, field: string) =>
+      (
+        t.findMany.mock.calls[0][0] as { where: Record<string, { lt: Date }> }
+      ).where[field].lt.getTime();
+    expect(lt(prisma.customer_auth_event, 'created_at')).toBe(
+      now.getTime() - 90 * DAY,
+    );
+    expect(lt(prisma.customer_session, 'expires_at')).toBe(
+      now.getTime() - 7 * DAY,
+    );
+    expect(prisma.customer_session.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['id0', 'id1', 'id2', 'id3', 'id4'] } },
+    });
+  });
+
   it('deletes dead push subscriptions: 10 failures, or failing for over 30 days without a success', async () => {
     const { prisma, service } = setup({ pushSubscriptions: [3] });
     const r = await service.run(now, {});
@@ -134,6 +155,8 @@ describe('PrivacyRetentionService.run', () => {
       orders: 0,
       staffAuthEvents: 0,
       staffSessions: 0,
+      customerAuthEvents: 0,
+      customerSessions: 0,
       applications: 0,
       pushSubscriptions: 0,
     });
@@ -155,5 +178,6 @@ describe('PrivacyRetentionService.run', () => {
       expect.stringContaining('orders anonymized=1'),
     ]);
     expect(log.mock.calls[0][0]).toContain('push_subscription deleted=0');
+    expect(log.mock.calls[0][0]).toContain('customer_session deleted=0');
   });
 });

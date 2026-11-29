@@ -1055,9 +1055,9 @@ data: {"reason":"token_expired"}
 Сроки хранения: ежедневная задача BullMQ `privacy-retention` в 03:00 по Asia/Tashkent (`modules/privacy`), пакетами по
 500, идемпотентна, итог одной строкой в лог (`ORDER_QUEUES=off` её не запускает):
 - завершённые заказы старше `ORDER_PII_RETENTION_DAYS` (365 по умолчанию) обезличиваются, как выше (гость остаётся);
-- `staff_auth_event` старше 90 дней и `staff_session`, истёкшие более 7 дней назад, удаляются;
-- заявки с лендинга (`application`) старше `APPLICATION_RETENTION_DAYS` (365) удаляются;
-- журнал входов гостя и сессии гостя чистит `CustomerCleanupService` (90 дней и 7 дней).
+- `staff_auth_event` и журнал входов гостя `customer_auth_event` старше 90 дней, `staff_session` и `customer_session`,
+  истёкшие более 7 дней назад, удаляются;
+- заявки с лендинга (`application`) старше `APPLICATION_RETENTION_DAYS` (365) удаляются.
 
 Ручное удаление до запросов через интерфейс: `npm run privacy:delete-guest -- --tenant <id|slug> --phone +998…
 [--apply]` (по умолчанию пробный запуск без записи; на сервере `infra/docs/DEPLOY.md`, «Удаление данных гостя»).

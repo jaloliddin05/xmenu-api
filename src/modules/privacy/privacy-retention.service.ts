@@ -16,12 +16,15 @@ export interface RetentionResult {
   orders: number;
   staffAuthEvents: number;
   staffSessions: number;
+  customerAuthEvents: number;
+  customerSessions: number;
   applications: number;
   pushSubscriptions: number;
 }
 
 /**
- * Daily retention: anonymizes old orders and deletes old audit rows, landing applications and dead push subscriptions.
+ * Daily retention: anonymizes old orders and deletes old audit rows (staff and guests), expired sessions, landing
+ * applications and dead push subscriptions.
  * In batches and idempotent: a repeated or interrupted run just finds less to do.
  */
 @Injectable()
@@ -76,6 +79,30 @@ export class PrivacyRetentionService {
         (ids) =>
           this.prisma.staff_session.deleteMany({ where: { id: { in: ids } } }),
       ),
+      customerAuthEvents: await this.inBatches(
+        (take) =>
+          this.prisma.customer_auth_event.findMany({
+            where: { created_at: { lt: cut.customerAuthEvents } },
+            select: { id: true },
+            take,
+          }),
+        (ids) =>
+          this.prisma.customer_auth_event.deleteMany({
+            where: { id: { in: ids } },
+          }),
+      ),
+      customerSessions: await this.inBatches(
+        (take) =>
+          this.prisma.customer_session.findMany({
+            where: { expires_at: { lt: cut.customerSessions } },
+            select: { id: true },
+            take,
+          }),
+        (ids) =>
+          this.prisma.customer_session.deleteMany({
+            where: { id: { in: ids } },
+          }),
+      ),
       applications: await this.inBatches(
         (take) =>
           this.prisma.application.findMany({
@@ -117,7 +144,8 @@ export class PrivacyRetentionService {
     };
     this.logger.log(
       `retention: orders anonymized=${result.orders} staff_auth_event deleted=${result.staffAuthEvents} ` +
-        `staff_session deleted=${result.staffSessions} application deleted=${result.applications} ` +
+        `staff_session deleted=${result.staffSessions} customer_auth_event deleted=${result.customerAuthEvents} ` +
+        `customer_session deleted=${result.customerSessions} application deleted=${result.applications} ` +
         `push_subscription deleted=${result.pushSubscriptions}`,
     );
     return result;

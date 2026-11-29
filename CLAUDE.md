@@ -677,8 +677,8 @@ Asia/Tashkent. `SMS_PROVIDER` отдаёт `BudgetedSmsProvider` поверх в
   (`customer/services/`): его зовут `DELETE /customers/me`, задача сроков и скрипт `npm run privacy:delete-guest`
   (по умолчанию пробный запуск, `--apply` пишет). Состав, суммы, статусы и даты заказа остаются.
 - Ежедневная задача `privacy-retention` (`modules/privacy`, 03:00 `Asia/Tashkent`, `upsertJobScheduler` с `pattern` и
-  `tz`): завершённые заказы старше `ORDER_PII_RETENTION_DAYS`, `staff_auth_event` старше 90 дней, истёкшие
-  `staff_session` (7 дней), `application` старше `APPLICATION_RETENTION_DAYS`, мёртвые `staff_push_subscription`; пакетами, идемпотентно.
+  `tz`): завершённые заказы старше `ORDER_PII_RETENTION_DAYS`, `staff_auth_event` и `customer_auth_event` старше 90 дней,
+  истёкшие `staff_session` и `customer_session` (7 дней), `application` старше `APPLICATION_RETENTION_DAYS`, мёртвые `staff_push_subscription`; пакетами, идемпотентно.
 - Правило: новое поле с ПДн = обезличивание в `CustomerAnonymizerService` (список `ORDER_PII_CLEARED`/`ORDER_HAS_PII`
   или сервис гостя) **и** срок хранения в `privacy`, в том же PR. Читатели таких полей допускают `null`.
 - Отметку о согласии с политикой бэкенд не хранит (ждёт решения юриста).
