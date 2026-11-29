@@ -27,8 +27,7 @@ Env: см. `.env.example` (полный; тест сверяет его со с�
 `TELEGRAM_API_BASE_URL` (база всех вызовов Bot API, `infra/telegram/telegram-api-url.ts`; фейк в тестах и e2e, в production только
 `https://api.telegram.org`), `IIKO_APP_ID` + `IIKO_CLIENT_SECRET` (приложение интегратора iiko, одно на платформу; без
 них `platform_misconfigured`, `feature: pos`), `IIKO_API_BASE_URL` (`infra/iiko/iiko-api-url.ts`; фейк в тестах, в production
-только `https://` на хосте из `IIKO_OFFICIAL_API_HOSTS`), `IIKO_MENU_IMPORT_MINUTES` (интервал импорта меню, 30 по
-умолчанию), `IIKO_IMAGE_HOSTS` (хосты фото меню iiko, пусто = любой публичный), `OPS_CHAT_ID`, `ORDER_QUEUES`,
+только `https://` на хосте из `IIKO_OFFICIAL_API_HOSTS`), `IIKO_IMAGE_HOSTS` (хосты фото меню iiko, пусто = любой публичный), `OPS_CHAT_ID`, `ORDER_QUEUES`,
 `ORDER_ACTIVE_LIMIT_PER_CUSTOMER` + `ORDER_HOURLY_LIMIT_PER_CUSTOMER` (лимиты заказов гостя), `PAYMENT_FAILED_TTL_HOURS` (через сколько часов брошенный `payment_failed` отменяется, 24), `ORDER_PII_RETENTION_DAYS` + `APPLICATION_RETENTION_DAYS` (сроки хранения ПДн, по 365), `SMS_DAILY_LIMIT_PLATFORM` +
 `SMS_DAILY_LIMIT_TENANT` (суточные потолки SMS, в production обязательны), `SWAGGER_ENABLED`,
 `MINIAPP_URL`, `UPLOAD_MAX_BYTES`, `PLATFORM_ADMIN_USER_IDS`, `TRANSLATION_*`, `OPENAI_API_KEY` (необязателен: без него
@@ -311,10 +310,11 @@ Payme вручную через ops-чат.
 - Стоп-лист `PosStopListService` (чистые правила `domain/stop-list.ts`); `GET /menu` и `POST /orders`
   (`assertNotStopped` после выбора филиала, `reason: stop_list`) читают `pos_stop_item`, скрытое в iiko исключают
   через `pos_link.hidden_in_pos` (`SHOWN_BY_POS` в `menu.service.ts`, `loadProducts` в заказе).
-- Очередь `pos-sync` (`PosSyncQueue`): задания `menu` (один ожидающий на интеграцию) и `stop-list`, расписание
-  импорта каждые `IIKO_MENU_IMPORT_MINUTES` (`upsertJobScheduler`, `pos-menu-<id>`; при старте процесса расписания
-  работающих интеграций ставятся заново, так новое значение применяется); при `ORDER_QUEUES=off` работа идёт в
-  запросе.
+- Очередь `pos-sync` (`PosSyncQueue`): задания `menu` (один ожидающий на интеграцию) и `stop-list`, страховочный
+  импорт раз в сутки в 04:00 Asia/Tashkent (`upsertJobScheduler`, `pos-menu-<id>`, `nightly: true`; при старте процесса
+  ставится заново и заменяет интервал старой версии). Ночной импорт пропускает меню, чей хеш (`menuHash`: внешнее меню,
+  язык, ценовая категория) равен `pos_integration.menu_hash` последнего импорта целиком (фото не скачалось = хеш не
+  пишется); кнопка, включение и отказ по цене импортируют всегда. При `ORDER_QUEUES=off` работа идёт в запросе.
   Обработчик берёт одно задание за раз, но в каждом процессе pm2 свой: при нескольких процессах два импорта одного
   заведения могут совпасть, второй упрётся в уникальный индекс `pos_menu_link` и запишет `menu_import_error`.
 - Вебхук `PosWebhookService`: `Authorization` против sha256 (`infra/http/webhook-secret.ts`, общий с ботом заведения),
@@ -327,7 +327,8 @@ Payme вручную через ops-чат.
   `courier-cards`). Без очередей заказ остаётся `queued`.
 - `PosOrderService`: сборка заказа чистой `domain/pos-order-draft.ts` по `pos_menu_link` (размер: `size_id` у связи
   опции, у позиции с одним размером у связи блюда; модификатор: `<itemId>/<groupId>/<modifierId>` в `external_id`),
-  попытка с захватом условным `updateMany` (`state`, `attempts`), итог команды заданием `check` (3 с, до 20 раз),
+  попытка с захватом условным `updateMany` (`state`, `attempts`), итог команды вебхуком, без него одно задание `check`
+  через 60 с (`POS_COMMAND_CHECK_AFTER_MS`; команда ещё идёт = `pos_not_taken`),
   классификация `domain/pos-order-errors.ts` (повтор или сразу `failed`; 5 попыток, паузы 1–4 минуты), `confirm` после
   создания, один раз (`pos_order.confirmed_at`, захват условным `updateMany`). `401` переводит интеграцию в
   `needs_reconnect` (`PosAlertService.needsReconnect`: тревога `key_revoked` и каждый переход в ops-чат), `402/403/423` красят `checks`. Отказ приложения платформы (текст iiko
@@ -341,12 +342,18 @@ Payme вручную через ops-чат.
   стоп-листа (`PosOrderService.refreshFromPos`): касса впереди Xmenu, следующий гость увидит её цены.
 - Статусы: чистая таблица `domain/pos-status-map.ts` (только вперёд, противоречие → журнал и тревога; `CookingStarted`
   → `preparing`, `CookingCompleted` → `ready`, доставка тоже проходит `preparing`),
-  `PosOrderStatusService.apply` для вебхука (`DeliveryOrderUpdate/Error` в `PosWebhookService`) и опроса (задание
-  `poll` каждые 5 минут, расписание `pos-poll-<id>` ставит и снимает `PosSyncQueue` вместе с импортом меню); последний
-  статус iiko меняется условным `updateMany` (одно событие учитывается один раз). Исполнитель `pos` в автомате заказа.
+  `PosOrderStatusService.apply` для вебхука (`DeliveryOrderUpdate/Error` в `PosWebhookService`, пишет
+  `pos_order.pos_event_at`) и для проверки после тишины: задание `silence` (`PosOrderStatusService.silence`) ставится при
+  `sent`, через 15 минут без событий один `deliveries/by_id`, без нового ещё один через час и всё; статус, которого не
+  было в вебхуках, = тревога `statuses_late` и следующая проверка через 15 минут. Событие после постановки откладывает
+  задание при срабатывании (id задания из момента отсчёта, дубли склеиваются); при старте `rescheduleAll` ставит его
+  заново всем переданным незавершённым заказам и снимает старые расписания `pos-poll-*`. Последний статус iiko
+  меняется условным `updateMany` (одно событие учитывается один раз). Исполнитель `pos` в автомате заказа.
 - Курьеры Xmenu: `completed` от `courier` у переданного заказа ставит `delivered_push: pending` и задание
   `delivered`: шаги по текущему статусу iiko (`domain/delivered-push.ts`: из `Waiting` `OnWay` и `Delivered`, из
-  `OnWay` `Delivered`), из недопустимого статуса ничего не шлётся, `delivered_push: failed` и тревога, без повторов. Курьеры iiko: `OwnCouriersGuard` (`courier/own-couriers.guard.ts`) на
+  `OnWay` `Delivered`), по одному: захват `pending|on_way` → `on_way_sent|delivered_sent`, команда, итог вебхуком
+  нужного статуса (`deliveredReported`) или одним `delivered-check` через 60 с, следующий шаг новым заданием; из
+  недопустимого статуса ничего не шлётся, `delivered_push: failed` и тревога, без повторов. Курьеры iiko: `OwnCouriersGuard` (`courier/own-couriers.guard.ts`) на
   курьерских маршрутах и отчёте по курьерам → `409 pos_couriers_managed`; имя курьера iiko в `pos_order.courier_name`
   (гостю в `courier`). Отмена в Xmenu переданного заказа: только тревога (изменение после отправки не входит в MVP).
 - Тревоги: `RestaurantNotifierService.alertPos` / `alertPosReconnect`, тексты `buildPosAlertText` в
@@ -684,7 +691,7 @@ Asia/Tashkent. `SMS_PROVIDER` отдаёт `BudgetedSmsProvider` поверх в
 - Отметку о согласии с политикой бэкенд не хранит (ждёт решения юриста).
 - `DELETE /organization/:id` удаляет заведение каскадом, вместе с заказами (проверено на PostgreSQL:
   `organization-delete.db.spec.ts`). При незавершённых заказах (`ACTIVE_STATUSES`) `409 has_active_orders`; проверка в
-  транзакции с `FOR UPDATE` строки заведения; расписания iiko (`pos-menu-<id>`, `pos-poll-<id>`) снимаются после коммита.
+  транзакции с `FOR UPDATE` строки заведения; ночной импорт iiko (`pos-menu-<id>`) снимается после коммита.
 
 ## Лимиты публичных POST
 `PublicRateLimitGuard` (`infra/http/public-rate-limit.ts`, глобальный `APP_GUARD`): POST к `@Public()` маршрутам по IP через

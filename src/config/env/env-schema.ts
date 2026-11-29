@@ -142,8 +142,6 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   secret('IIKO_CLIENT_SECRET'),
   // format and production rule (official hosts, IIKO_OFFICIAL_API_HOSTS): iikoApiEnvIssues
   str('IIKO_API_BASE_URL'),
-  // Menu import interval in minutes (default 30; 5 at least, a day at most: pos-sync.queue.ts)
-  int('IIKO_MENU_IMPORT_MINUTES', 5),
   // Hosts iiko menu pictures may come from (empty: any public host): pos-image.store.ts
   str('IIKO_IMAGE_HOSTS'),
   // Revalidation

@@ -27,17 +27,25 @@ export interface DeliveryTimerJob {
 }
 /**
  * Orders of venues with a POS (worker: pos module, PosOrderProcessor; docs/IIKO.md): `push` sends an
- * accepted order, `check` reads the result of the command, `delivered` passes "on the way" and
- * "delivered" of an own courier, `poll` asks the POS for the statuses of unfinished orders.
+ * accepted order, `check` reads the result of the create command once when no webhook told it,
+ * `delivered` passes "on the way" and "delivered" of an own courier and `delivered-check` reads the
+ * result of one such command, `silence` asks for the status of an order iiko has been quiet about,
+ * `event` handles an order event of the webhook.
  */
 export const POS_ORDER_QUEUE = 'pos-orders';
-export type PosOrderJobName = 'push' | 'check' | 'delivered' | 'poll' | 'event';
+export type PosOrderJobName =
+  | 'push'
+  | 'check'
+  | 'delivered'
+  | 'delivered-check'
+  | 'silence'
+  | 'event';
 export interface PosOrderJob {
   orderId?: string;
   integrationId?: string;
   correlationId?: string;
-  /** check: how many times the command was asked already */
-  polls?: number;
+  /** silence: 1 for the check after 15 quiet minutes, 2 for the last one an hour later */
+  stage?: number;
   /** event: what the iiko webhook reported about one order (PosOrderInfo of the pos module) */
   event?: unknown;
 }

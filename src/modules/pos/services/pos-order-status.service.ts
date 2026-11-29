@@ -16,14 +16,20 @@ import type { PosOrderInfo, PosProvider } from '../provider/pos-provider';
 import { PosKeyring } from './pos-keyring';
 import { PosOrderService } from './pos-order.service';
 import { isPosLive } from '../domain/pos-steps';
+import {
+  POS_SILENCE_LAST_MS,
+  POS_SILENCE_MS,
+  PosOrderQueue,
+} from './pos-order.queue';
 
-/** Orders asked about in one deliveries/by_id call */
-const POLL_BATCH = 50;
+/** Who reported a status: the iiko webhook, or the one question after webhook silence */
+export type PosStatusSource = 'webhook' | 'check';
 
 /**
- * iiko statuses move Xmenu orders (docs/IIKO.md, "Путь заказа и статусы"): from the webhook and,
- * when it does not come, from a poll of the unfinished orders every 5 minutes. One handler for both;
- * an event is taken into account once (the last iiko status is swapped in one conditional update).
+ * iiko statuses move Xmenu orders (docs/IIKO.md, "Путь заказа и статусы"): from the webhook and, when
+ * iiko has been quiet about a sent order for 15 minutes, from one question about it (`silence`, a
+ * second and last one an hour later). One handler for both; an event is taken into account once (the
+ * last iiko status is swapped in one conditional update).
  */
 @Injectable()
 export class PosOrderStatusService {
@@ -36,10 +42,15 @@ export class PosOrderStatusService {
     private readonly orders: PosOrderService,
     private readonly transitions: OrderTransitionService,
     private readonly restaurant: RestaurantNotifierService,
+    private readonly queue: PosOrderQueue,
   ) {}
 
   /** What iiko reported about one order of this integration. */
-  async apply(integrationId: string, info: PosOrderInfo): Promise<void> {
+  async apply(
+    integrationId: string,
+    info: PosOrderInfo,
+    source: PosStatusSource = 'webhook',
+  ): Promise<void> {
     const row = await this.prisma.pos_order.findUnique({
       where: { order_id: info.id },
       include: {
@@ -55,6 +66,12 @@ export class PosOrderStatusService {
       },
     });
     if (!row || row.integration_id !== integrationId) return;
+    // The silence check counts from the last webhook event about the order
+    if (source === 'webhook')
+      await this.prisma.pos_order.update({
+        where: { id: row.id },
+        data: { pos_event_at: new Date() },
+      });
     if (row.state === 'sending') {
       await this.orders.creationReported(info);
       if (info.creation !== 'success') return;
@@ -65,6 +82,12 @@ export class PosOrderStatusService {
         data: { courier_name: info.courierName },
       });
     if (!info.status) return;
+    // A delivery status step of an own courier (OnWay, Delivered) is ended by the status it asked for
+    if (
+      row.delivered_push === 'on_way_sent' ||
+      row.delivered_push === 'delivered_sent'
+    )
+      await this.orders.deliveredReported(info.id, info.status);
 
     const order = {
       status: row.order.status as OrderStatusName,
@@ -77,7 +100,7 @@ export class PosOrderStatusService {
       courierMode: row.integration.courier_mode,
     });
     if (decision.repeat) {
-      // A confirmation that failed released its claim: the next report of Unconfirmed (the poll too) asks again
+      // A confirmation that failed released its claim: the next report of Unconfirmed (the check too) asks again
       if (info.status === 'Unconfirmed') await this.orders.confirm(row);
       return;
     }
@@ -155,43 +178,76 @@ export class PosOrderStatusService {
     }
   }
 
-  /** The statuses of unfinished orders of one integration, for a webhook that did not come. */
-  async poll(integrationId: string): Promise<void> {
-    const integration = await this.prisma.pos_integration.findUnique({
-      where: { id: integrationId },
+  /**
+   * iiko has said nothing about a sent order for a while (job `silence`). A webhook event since puts the
+   * question off to 15 minutes after it. Otherwise the status is asked once: a change iiko did not send
+   * means its webhooks do not reach Xmenu, so the change is applied, the branch chat is told once and
+   * the order is followed further; no change after the first question asks once more an hour later,
+   * after the second nothing more (a long cook or a late pickup is quiet too).
+   */
+  async silence(orderId: string, stage: 1 | 2): Promise<void> {
+    const row = await this.prisma.pos_order.findUnique({
+      where: { order_id: orderId },
       select: {
         id: true,
-        status: true,
-        api_key_encrypted: true,
-        external_org_id: true,
+        state: true,
+        pos_status: true,
+        pos_event_at: true,
+        sent_at: true,
+        alerted: true,
+        integration_id: true,
+        order: { select: { status: true } },
+        integration: {
+          select: {
+            id: true,
+            status: true,
+            api_key_encrypted: true,
+            external_org_id: true,
+          },
+        },
       },
     });
-    if (!integration?.external_org_id || !isPosLive(integration.status)) return;
-    const rows = await this.prisma.pos_order.findMany({
-      where: {
-        integration_id: integrationId,
-        state: { in: ['sending', 'sent'] },
-        order: { status: { in: [...LIVE_STATUSES] } },
-      },
-      select: { order_id: true },
-    });
-    const cred = this.keyring.credentials(integration);
-    for (let i = 0; i < rows.length; i += POLL_BATCH) {
-      const ids = rows.slice(i, i + POLL_BATCH).map((r) => r.order_id);
-      let infos: PosOrderInfo[];
-      try {
-        infos = await this.provider.orders(
-          cred,
-          integration.external_org_id,
-          ids,
-        );
-      } catch (e) {
-        this.logger.warn(
-          `poll of integration ${integrationId} failed: ${iikoErrorText(e)}`,
-        );
-        return;
-      }
-      for (const info of infos) await this.apply(integrationId, info);
+    if (!row || row.state !== 'sent') return;
+    if (!LIVE_STATUSES.includes(row.order.status as OrderStatusName)) return;
+    const { integration } = row;
+    if (!integration.external_org_id || !isPosLive(integration.status)) return;
+
+    const now = Date.now();
+    const heard = row.pos_event_at?.getTime() ?? 0;
+    if (heard && now - heard < POS_SILENCE_MS) {
+      await this.queue.silence(orderId, 1, heard + POS_SILENCE_MS - now, heard);
+      return;
+    }
+
+    let info: PosOrderInfo | null = null;
+    try {
+      info =
+        (
+          await this.provider.orders(
+            this.keyring.credentials(integration),
+            integration.external_org_id,
+            [orderId],
+          )
+        )[0] ?? null;
+    } catch (e) {
+      this.logger.warn(
+        `status of order ${orderId} not asked: ${iikoErrorText(e)}`,
+      );
+    }
+    const missed = Boolean(info?.status && info.status !== row.pos_status);
+    if (info) await this.apply(row.integration_id, info, 'check');
+    if (missed) {
+      this.logger.warn(
+        `iiko sent no webhook about order ${orderId}: ${row.pos_status ?? 'none'} -> ${info!.status} came by the check`,
+      );
+      const marked = await this.prisma.pos_order.updateMany({
+        where: { id: row.id, NOT: { alerted: 'statuses_late' } },
+        data: { alerted: 'statuses_late' },
+      });
+      if (marked.count) await this.alert(orderId, { kind: 'statuses_late' });
+      await this.queue.silence(orderId, 1, POS_SILENCE_MS, now);
+    } else if (stage === 1) {
+      await this.queue.silence(orderId, 2, POS_SILENCE_LAST_MS, now);
     }
   }
 }

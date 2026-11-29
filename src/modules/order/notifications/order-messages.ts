@@ -304,6 +304,7 @@ export type PosAlert =
   | { kind: 'cancelled' }
   | { kind: 'conflict'; posStatus: string }
   | { kind: 'delivered_push_failed' }
+  | { kind: 'statuses_late' }
   | { kind: 'cancel_in_pos' };
 
 /** Reasons a POS order failed (pos_order.error), as the operator reads them. */
@@ -343,6 +344,9 @@ export function buildPosAlertText(number: number, alert: PosAlert): string {
       return `⚠️ <b>Заказ №${number}: статус в iiko (${esc(alert.posStatus)}) не совпадает со статусом в Xmenu.</b>\nПроверьте заказ в iiko.`;
     case 'delivered_push_failed':
       return `⚠️ <b>Заказ №${number}: iiko не принял статус «Доставлен».</b>\nОтметьте доставку в iiko вручную.`;
+    case 'statuses_late':
+      return `⚠️ <b>Заказ №${number}: iiko не присылает статусы.</b>
+Статус обновлён проверкой и может приходить с опозданием до 15 минут. Сверяйте заказ с iiko.`;
     case 'cancel_in_pos':
       return `⚠️ <b>Заказ №${number} отменён в Xmenu, но уже передан в iiko.</b>\nОтмените его в iiko вручную.`;
   }

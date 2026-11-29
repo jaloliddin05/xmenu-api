@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
@@ -40,6 +41,23 @@ export interface ImportedIntegration {
   price_category_id: string | null;
   delivery_item_id: string | null;
   source_lang: string | null;
+  /** sha256 of the last imported external menu (menuHash) */
+  menu_hash?: string | null;
+  menu_import_error?: string | null;
+}
+
+/**
+ * What an import is made from: the external menu as iiko gave it, the language its names go to and the
+ * price category. Equal hashes mean the same import would be written again.
+ */
+export function menuHash(
+  menu: PosMenu,
+  lang: string,
+  priceCategoryId: string | null,
+): string {
+  return createHash('sha256')
+    .update(JSON.stringify([menu, lang, priceCategoryId ?? null]))
+    .digest('hex');
 }
 
 /**
@@ -49,6 +67,11 @@ export interface ImportedIntegration {
 export interface ImportOptions {
   pairing?: boolean;
   matches?: MenuMatch[];
+  /**
+   * The nightly import: a menu equal to the last one imported in full (menu_hash) is not written, its
+   * pictures are not fetched and the guest pages are not refreshed.
+   */
+  skipUnchanged?: boolean;
 }
 
 /** The integration was disconnected while its menu was being fetched: nothing is written. */
@@ -239,8 +262,17 @@ export class PosMenuImportService {
     try {
       const menu = await this.fetchMenu(row);
       const lang = await this.sourceLang(row);
+      const hash = menuHash(menu, lang, row.price_category_id);
+      if (options.skipUnchanged && !options.pairing && row.menu_hash === hash) {
+        await this.unchanged(row);
+        return;
+      }
       const plan = await this.plan(row, menu, lang, options);
       const pictures = await this.download(plan.products);
+      // A picture that failed is tried again next time: the menu is not counted as imported in full
+      const complete = plan.products.every(
+        (p) => !p.downloadImage || pictures.has(p.source.externalId),
+      );
       await this.prisma.$transaction(
         async (tx) => {
           await lockPosIntegration(tx, row.id);
@@ -250,7 +282,14 @@ export class PosMenuImportService {
           });
           if (!now || now.status === 'disconnected')
             throw new DisconnectedDuringImport();
-          await this.apply(tx, row, plan, pictures, lang);
+          await this.apply(
+            tx,
+            row,
+            plan,
+            pictures,
+            lang,
+            complete ? hash : null,
+          );
         },
         { timeout: TX_TIMEOUT_MS },
       );
@@ -269,6 +308,19 @@ export class PosMenuImportService {
       .catch((e: unknown) =>
         this.logger.warn(`revalidation not queued: ${errorMessage(e)}`),
       );
+  }
+
+  /** The nightly import found the menu as it was: only the time of the import and a past error change. */
+  private async unchanged(row: ImportedIntegration): Promise<void> {
+    await this.prisma.pos_integration.update({
+      where: { id: row.id },
+      data: { menu_imported_at: new Date(), menu_import_error: null },
+    });
+    if (row.menu_import_error)
+      await this.alerts
+        .clear(row.id, 'menu_import_failed')
+        .catch(() => undefined);
+    this.logger.log(`menu of integration ${row.id} unchanged`);
   }
 
   private async failed(row: ImportedIntegration, e: unknown): Promise<never> {
@@ -335,6 +387,7 @@ export class PosMenuImportService {
     plan: ImportPlan,
     pictures: Map<string, StoredImage>,
     lang: string,
+    hash: string | null,
   ) {
     const orgId = row.organization_id;
     const categoryIds = new Map<string, string>();
@@ -456,6 +509,7 @@ export class PosMenuImportService {
         menu_imported_at: new Date(),
         menu_import_error: null,
         source_lang: lang,
+        menu_hash: hash,
       },
     });
   }

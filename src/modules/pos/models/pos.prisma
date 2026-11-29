@@ -71,6 +71,9 @@ model pos_integration {
   delivery_size_id  String?
 
   courier_mode      PosCourierMode   @default(xmenu)
+  // sha256 of the last imported external menu (with its language and price category): the nightly import of an
+  // unchanged menu writes nothing
+  menu_hash         String?
   // Language the iiko names are written to (the venue default language when the menu was first imported)
   source_lang       String?
 
@@ -198,8 +201,12 @@ enum PosOrderState {
 enum PosDeliveredPush {
   none
   pending
+  // The OnWay command is sent; its webhook or the one check of the command (60 s) ends the step
+  on_way_sent
   // OnWay is accepted, Delivered is next
   on_way
+  // The Delivered command is sent, as above
+  delivered_sent
   done
   failed
 }
@@ -222,8 +229,10 @@ model pos_order {
   error          String?
   // Order number in iiko (from iiko, or typed by the operator after entering it by hand)
   pos_number     String?
-  // Last iiko DeliveryStatus seen (webhook or poll)
+  // Last iiko DeliveryStatus seen (webhook or check)
   pos_status     String?
+  // Last webhook event about this order: the check after 15 minutes of silence counts from it
+  pos_event_at   DateTime?
   // iiko street id and house for a "legacy" address, picked by the operator
   street_id      String?
   house          String?

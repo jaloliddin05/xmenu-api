@@ -1,7 +1,7 @@
 import { AppException } from 'src/infra/errors/app-exception';
 import { IikoApiError } from '../iiko/iiko-api.client';
 import { fakePosOrderWorld, ORDER, ORG } from './pos-order.fake';
-import { POS_CHECK_POLLS, PosOrderService } from './pos-order.service';
+import { PosOrderService } from './pos-order.service';
 
 const success = (number = '1042') => ({
   correlationId: 'cid-1',
@@ -36,7 +36,6 @@ describe('PosOrderService', () => {
       t.alerts as any,
       t.streets as any,
     );
-    service.sleep = async () => undefined;
   });
 
   afterEach(() => {
@@ -81,32 +80,50 @@ describe('PosOrderService', () => {
       });
       expect(t.journal).toEqual(['iiko:sent']);
       expect(t.restaurant.alertPos).not.toHaveBeenCalled();
+      // iiko is asked about the sent order only if it stays quiet for 15 minutes
+      expect(t.queue.silence).toHaveBeenCalledWith(
+        ORDER,
+        1,
+        15 * 60_000,
+        expect.any(Number),
+      );
     });
 
-    it('in progress: the command is checked; success then confirms', async () => {
+    it('in progress: one check of the command a minute later, no chain of questions; success then confirms', async () => {
       t.provider.createOrder.mockResolvedValue(inProgress);
       await service.push(ORDER);
       expect(pos()).toMatchObject({
         state: 'sending',
         correlation_id: 'cid-1',
       });
-      expect(t.queue.check).toHaveBeenCalledWith(ORDER, 'cid-1', 0);
-
-      t.provider.commandStatus.mockResolvedValue({ state: 'in_progress' });
-      await service.check(ORDER, 'cid-1', 0);
-      expect(t.queue.check).toHaveBeenLastCalledWith(ORDER, 'cid-1', 1);
+      expect(t.queue.check).toHaveBeenCalledTimes(1);
+      expect(t.queue.check).toHaveBeenCalledWith(ORDER, 'cid-1');
 
       t.provider.commandStatus.mockResolvedValue({ state: 'success' });
       t.provider.orders.mockResolvedValue([success('77').info] as never);
-      await service.check(ORDER, 'cid-1', 1);
+      await service.check(ORDER, 'cid-1');
       expect(pos()).toMatchObject({ state: 'sent', pos_number: '77' });
+      expect(t.provider.commandStatus).toHaveBeenCalledTimes(1);
+      expect(t.provider.confirmOrder).toHaveBeenCalledTimes(1);
+      // the check does not put itself off again
+      expect(t.queue.check).toHaveBeenCalledTimes(1);
+    });
+
+    it('the webhook told the result first: the check a minute later asks iiko nothing', async () => {
+      t.provider.createOrder.mockResolvedValue(inProgress);
+      await service.push(ORDER);
+      expect(await service.creationReported(success('55').info)).toBe(true);
+      expect(pos()).toMatchObject({ state: 'sent', pos_number: '55' });
+
+      await service.check(ORDER, 'cid-1');
+      expect(t.provider.commandStatus).not.toHaveBeenCalled();
       expect(t.provider.confirmOrder).toHaveBeenCalledTimes(1);
     });
 
     it('a check of an older command or of a sent order does nothing', async () => {
       t.provider.createOrder.mockResolvedValue(inProgress);
       await service.push(ORDER);
-      await service.check(ORDER, 'another', 0);
+      await service.check(ORDER, 'another');
       expect(t.provider.commandStatus).not.toHaveBeenCalled();
     });
 
@@ -152,12 +169,14 @@ describe('PosOrderService', () => {
       expect(t.queue.push).toHaveBeenCalledWith(ORDER, 1, 60_000);
     });
 
-    it('the command never finishes: the attempt counts as not taken', async () => {
+    it('the command still runs after a minute and no webhook came: the attempt counts as not taken', async () => {
       t.provider.createOrder.mockResolvedValue(inProgress);
       await service.push(ORDER);
       t.provider.commandStatus.mockResolvedValue({ state: 'in_progress' });
-      await service.check(ORDER, 'cid-1', POS_CHECK_POLLS - 1);
+      await service.check(ORDER, 'cid-1');
       expect(pos()).toMatchObject({ state: 'queued', error: 'pos_not_taken' });
+      expect(t.provider.commandStatus).toHaveBeenCalledTimes(1);
+      expect(t.queue.push).toHaveBeenCalledWith(ORDER, 1, 60_000);
     });
 
     it.each([
@@ -176,7 +195,7 @@ describe('PosOrderService', () => {
         t.provider.orders.mockResolvedValue([
           { ...success().info, creation: 'error', errorCode: code },
         ] as never);
-        await service.check(ORDER, 'cid-1', 0);
+        await service.check(ORDER, 'cid-1');
         expect(pos()).toMatchObject({ state: 'failed', error: reason });
         expect(t.queue.push).not.toHaveBeenCalled();
         expect(t.restaurant.alertPos).toHaveBeenCalledWith(ORDER, {
@@ -372,7 +391,7 @@ describe('PosOrderService', () => {
         error: 'pos_rejected_stop_list',
       });
       // The check job that comes later finds nothing to do
-      await service.check(ORDER, 'cid-1', 0);
+      await service.check(ORDER, 'cid-1');
       expect(t.provider.commandStatus).not.toHaveBeenCalled();
     });
   });
@@ -507,44 +526,101 @@ describe('PosOrderService', () => {
         },
       ]);
 
-    it('iiko Waiting: OnWay, then Delivered, each waiting for its command', async () => {
+    const sentSteps = () =>
+      t.provider.setDeliveryStatus.mock.calls.map((c: any[]) => c[3]);
+
+    it('iiko Waiting: OnWay goes and its webhook ends the step, then Delivered the same way; no command polling', async () => {
       iikoStatus('Waiting');
       t.provider.setDeliveryStatus
         .mockResolvedValueOnce('c-onway')
         .mockResolvedValueOnce('c-delivered');
-      t.provider.commandStatus
-        .mockResolvedValueOnce({ state: 'in_progress' })
-        .mockResolvedValue({ state: 'success' });
       await service.delivered(ORDER);
-      expect(
-        t.provider.setDeliveryStatus.mock.calls.map((c: any[]) => c[3]),
-      ).toEqual(['OnWay', 'Delivered']);
+      expect(sentSteps()).toEqual(['OnWay']);
+      expect(pos()).toMatchObject({
+        delivered_push: 'on_way_sent',
+        correlation_id: 'c-onway',
+      });
+      expect(t.queue.deliveredCheck).toHaveBeenCalledWith(ORDER, 'c-onway');
+
+      // the webhook of a status that is not the step's does not end it
+      await service.deliveredReported(ORDER, 'Waiting');
+      expect(pos().delivered_push).toBe('on_way_sent');
+
+      await service.deliveredReported(ORDER, 'OnWay');
+      expect(pos().delivered_push).toBe('on_way');
+      expect(t.queue.delivered).toHaveBeenCalledWith(ORDER, 'on_way');
+
+      iikoStatus('OnWay');
+      await service.delivered(ORDER);
+      expect(sentSteps()).toEqual(['OnWay', 'Delivered']);
+      expect(pos().delivered_push).toBe('delivered_sent');
+      await service.deliveredReported(ORDER, 'Delivered');
       expect(pos().delivered_push).toBe('done');
       expect(t.journal).toEqual(['iiko:OnWay', 'iiko:Delivered']);
+      expect(t.provider.commandStatus).not.toHaveBeenCalled();
     });
 
-    it('iiko refuses Delivered: journal and alert, a retry goes on from there', async () => {
+    it('no webhook: one check of the command a minute later ends the step, a second report changes nothing', async () => {
       iikoStatus('Waiting');
-      t.provider.setDeliveryStatus.mockResolvedValue('c');
-      t.provider.commandStatus
-        .mockResolvedValueOnce({ state: 'success' })
-        .mockResolvedValueOnce({ state: 'error', errorCode: null });
+      t.provider.setDeliveryStatus.mockResolvedValue('c-onway');
+      await service.delivered(ORDER);
+      t.provider.commandStatus.mockResolvedValue({ state: 'success' });
+      await service.deliveredCheck(ORDER, 'c-onway');
+      expect(pos().delivered_push).toBe('on_way');
+      expect(t.provider.commandStatus).toHaveBeenCalledTimes(1);
+
+      // the webhook comes late, and the check runs again: the step is told once
+      await service.deliveredReported(ORDER, 'OnWay');
+      await service.deliveredCheck(ORDER, 'c-onway');
+      expect(t.journal).toEqual(['iiko:OnWay']);
+      expect(t.queue.delivered).toHaveBeenCalledTimes(1);
+      expect(t.provider.commandStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('a check of an older command does nothing', async () => {
+      iikoStatus('Waiting');
+      t.provider.setDeliveryStatus.mockResolvedValue('c-onway');
+      await service.delivered(ORDER);
+      await service.deliveredCheck(ORDER, 'another');
+      expect(t.provider.commandStatus).not.toHaveBeenCalled();
+      expect(pos().delivered_push).toBe('on_way_sent');
+    });
+
+    it.each([
+      ['refused', { state: 'error', errorCode: null }],
+      ['still running after a minute', { state: 'in_progress' }],
+    ])(
+      'iiko Delivered %s: journal and alert, a retry goes on from there',
+      async (_case, state) => {
+        Object.assign(t.world.pos, { delivered_push: 'on_way' });
+        iikoStatus('OnWay');
+        t.provider.setDeliveryStatus.mockResolvedValue('c-delivered');
+        await service.delivered(ORDER);
+        t.provider.commandStatus.mockResolvedValue(state);
+        await service.deliveredCheck(ORDER, 'c-delivered');
+        expect(pos().delivered_push).toBe('failed');
+        expect(t.journal).toEqual(['iiko:Delivered:failed']);
+        expect(alerts()).toEqual(['delivered_push_failed']);
+        expect(t.world.order.status).toBe('completed');
+
+        // Continues from "on the way" if asked again
+        t.world.pos.delivered_push = 'on_way';
+        t.provider.setDeliveryStatus.mockClear();
+        await service.delivered(ORDER);
+        expect(sentSteps()).toEqual(['Delivered']);
+        t.provider.commandStatus.mockResolvedValue({ state: 'success' });
+        await service.deliveredCheck(ORDER, 'c-delivered');
+        expect(pos().delivered_push).toBe('done');
+      },
+    );
+
+    it('iiko refuses the command at once: failed without a check', async () => {
+      iikoStatus('Waiting');
+      t.provider.setDeliveryStatus.mockRejectedValue(new Error('refused'));
       await service.delivered(ORDER);
       expect(pos().delivered_push).toBe('failed');
-      expect(t.journal).toEqual(['iiko:OnWay', 'iiko:Delivered:failed']);
-      expect(alerts()).toEqual(['delivered_push_failed']);
-      expect(t.world.order.status).toBe('completed');
-
-      // Continues from "on the way" if asked again
-      t.world.pos.delivered_push = 'on_way';
-      iikoStatus('OnWay');
-      t.provider.setDeliveryStatus.mockClear();
-      t.provider.commandStatus.mockResolvedValue({ state: 'success' });
-      await service.delivered(ORDER);
-      expect(
-        t.provider.setDeliveryStatus.mock.calls.map((c: any[]) => c[3]),
-      ).toEqual(['Delivered']);
-      expect(pos().delivered_push).toBe('done');
+      expect(t.journal).toEqual(['iiko:OnWay:failed']);
+      expect(t.queue.deliveredCheck).not.toHaveBeenCalled();
     });
 
     it.each(['CookingStarted', 'WaitCooking', 'CookingCompleted', null])(
@@ -567,11 +643,11 @@ describe('PosOrderService', () => {
     it('iiko already OnWay: only Delivered; already Delivered: nothing to send', async () => {
       iikoStatus('OnWay');
       t.provider.setDeliveryStatus.mockResolvedValue('c');
-      t.provider.commandStatus.mockResolvedValue({ state: 'success' });
       await service.delivered(ORDER);
-      expect(
-        t.provider.setDeliveryStatus.mock.calls.map((c: any[]) => c[3]),
-      ).toEqual(['Delivered']);
+      expect(sentSteps()).toEqual(['Delivered']);
+      expect(pos().delivered_push).toBe('delivered_sent');
+      // the cash desk closed it meanwhile: that is past "delivered" too
+      await service.deliveredReported(ORDER, 'Closed');
       expect(pos().delivered_push).toBe('done');
 
       t.world.pos.delivered_push = 'pending';
@@ -586,11 +662,16 @@ describe('PosOrderService', () => {
       t.provider.orders.mockRejectedValue(new Error('down'));
       t.world.pos.pos_status = 'Waiting';
       t.provider.setDeliveryStatus.mockResolvedValue('c');
-      t.provider.commandStatus.mockResolvedValue({ state: 'success' });
       await service.delivered(ORDER);
-      expect(
-        t.provider.setDeliveryStatus.mock.calls.map((c: any[]) => c[3]),
-      ).toEqual(['OnWay', 'Delivered']);
+      expect(sentSteps()).toEqual(['OnWay']);
+    });
+
+    it('a step already on its way is not sent twice', async () => {
+      iikoStatus('Waiting');
+      t.provider.setDeliveryStatus.mockResolvedValue('c');
+      await service.delivered(ORDER);
+      await service.delivered(ORDER);
+      expect(sentSteps()).toEqual(['OnWay']);
     });
 
     it('an order that is not in iiko is left alone', async () => {

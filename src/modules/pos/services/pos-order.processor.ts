@@ -61,22 +61,25 @@ export class PosOrderProcessor implements OnModuleInit, OnModuleDestroy {
   }
 
   private run(job: Pick<Job<PosOrderJob>, 'name' | 'data'>): Promise<void> {
-    const { orderId, integrationId, correlationId, polls } = job.data;
+    const { orderId, integrationId, correlationId, stage } = job.data;
     switch (job.name as PosOrderJobName) {
       case 'push':
         return this.orders.push(orderId!);
       case 'check':
-        return this.orders.check(orderId!, correlationId!, polls ?? 0);
+        return this.orders.check(orderId!, correlationId!);
       case 'delivered':
         return this.orders.delivered(orderId!);
-      case 'poll':
-        return this.statuses.poll(integrationId!);
+      case 'delivered-check':
+        return this.orders.deliveredCheck(orderId!, correlationId!);
+      case 'silence':
+        return this.statuses.silence(orderId!, stage === 2 ? 2 : 1);
       case 'event':
         return this.statuses.apply(
           integrationId!,
           job.data.event as PosOrderInfo,
         );
       default:
+        // `poll` jobs of the old 5-minute schedule left in Redis do nothing
         return Promise.resolve();
     }
   }
