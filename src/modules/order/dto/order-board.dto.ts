@@ -108,6 +108,12 @@ export class BoardTodayDto {
   @ApiProperty({ example: 30, description: 'Orders completed today' })
   completedCount: number;
   @ApiProperty({
+    example: 34,
+    description:
+      'Orders that reached any final status today: completed, cancelled, returned to the restaurant, handed to an external service (GET /order?finished=today lists them)',
+  })
+  finishedCount: number;
+  @ApiProperty({
     example: 3450000,
     description: 'Sum of totals of the orders completed today',
   })

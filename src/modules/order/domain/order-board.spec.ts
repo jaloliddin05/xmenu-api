@@ -2,6 +2,8 @@ import {
   acceptDeadlineAt,
   attention,
   byStatusSince,
+  finishedAt,
+  finishedSinceWhere,
   itemsSummary,
   shortAddress,
   statusEntry,
@@ -272,5 +274,67 @@ describe('tashkentDayStart', () => {
     ['2026-11-24T18:59:59Z', '2026-11-23T19:00:00.000Z'],
   ])('%s → %s', (at, start) => {
     expect(tashkentDayStart(new Date(at)).toISOString()).toBe(start);
+  });
+});
+
+describe('finishedAt', () => {
+  const none = {
+    completed_at: null,
+    cancelled_at: null,
+    external_handed_at: null,
+  };
+  const entry = (to: string, from: string, m: number) => ({
+    from_status: from,
+    to_status: to,
+    created_at: minutesAgo(m),
+  });
+
+  it.each([
+    ['completed', 'completed_at'],
+    ['cancelled', 'cancelled_at'],
+    ['handed_to_external', 'external_handed_at'],
+  ] as const)('%s: the %s column', (status, column) => {
+    expect(
+      finishedAt({ ...none, status, [column]: minutesAgo(3) }, [
+        entry(status, 'ready', 9),
+      ]),
+    ).toEqual(minutesAgo(3));
+  });
+
+  it('returned_to_restaurant has no column: the journal entry that brought it there', () => {
+    expect(
+      finishedAt({ ...none, status: 'returned_to_restaurant' }, [
+        entry('returned_to_restaurant', 'returned_to_restaurant', 1),
+        entry('returned_to_restaurant', 'problem_at_door', 4),
+        entry('problem_at_door', 'on_the_way', 20),
+      ]),
+    ).toEqual(minutesAgo(4));
+  });
+
+  it('a column missing (data from before it) falls back to the journal; nothing at all is null', () => {
+    expect(
+      finishedAt({ ...none, status: 'cancelled' }, [
+        entry('cancelled', 'accepted', 6),
+      ]),
+    ).toEqual(minutesAgo(6));
+    expect(finishedAt({ ...none, status: 'cancelled' }, [])).toBeNull();
+  });
+
+  it('a live order is not finished', () => {
+    expect(
+      finishedAt({ ...none, status: 'ready', completed_at: minutesAgo(1) }, []),
+    ).toBeNull();
+  });
+});
+
+describe('finishedSinceWhere', () => {
+  it('only final statuses, each by its own moment', () => {
+    expect(finishedSinceWhere(now, ['ready', 'handed_to_external'])).toEqual({
+      OR: [{ status: 'handed_to_external', external_handed_at: { gte: now } }],
+    });
+  });
+
+  it('all four by default', () => {
+    expect(finishedSinceWhere(now).OR).toHaveLength(4);
   });
 });

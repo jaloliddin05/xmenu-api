@@ -685,7 +685,7 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
     "pickupReminderMinutes": 5, "onTheWayAlertMinutes": 60, "doorWaitMinutes": 10,
     "acceptanceTimeoutSeconds": 300, "posFailed": 0, "posReconnect": false, "posCouriers": false
   },
-  "today": { "ordersCount": 37, "completedCount": 30, "revenue": 3450000 },
+  "today": { "ordersCount": 37, "completedCount": 30, "revenue": 3450000, "finishedCount": 34 },
   "completedTodayCount": 30
 }
 ```
@@ -708,7 +708,12 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 - `courierMode`: `pos`, если курьеры заведения в iiko (назначение и снятие курьера → `409 pos_couriers_managed`), иначе `xmenu`.
 - Таймеры на экране считаются от `serverTime`, не от часов устройства.
 - `today` по суткам Asia/Tashkent: `ordersCount` дошедшие до заведения (вошли в `pending_acceptance`), `completedCount`
-  завершённые, `revenue` сумма `total` завершённых; с учётом `branchId`. `completedTodayCount` = `today.completedCount`.
+  завершённые, `revenue` сумма `total` завершённых, `finishedCount` дошедшие сегодня до любого финального статуса
+  (`completed`, `cancelled`, `returned_to_restaurant`, `handed_to_external`); с учётом `branchId`.
+  `completedTodayCount` = `today.completedCount`.
+- Завершённые за сутки списком: `GET /order?finished=today&branchId=` (полные элементы списка с `finishedAt`,
+  курсорная пагинация как у списка; каждый статус по своему моменту: `completed_at`, `cancelled_at`,
+  `external_handed_at`, у `returned_to_restaurant` запись журнала). Другое значение `finished` → `400 validation_error`.
 
 `attention[]` (несколько сразу возможны; курьерские коды только у доставки и только если курьеры не у iiko,
 `thresholds.posCouriers: false`):

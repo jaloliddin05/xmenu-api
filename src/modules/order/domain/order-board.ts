@@ -1,5 +1,6 @@
+import type { Prisma } from '@prisma/client';
 import { tashkentDay } from 'src/modules/sms/sms-budget.service';
-import type { OrderStatusName } from './order-state-machine';
+import { FINAL_STATUSES, type OrderStatusName } from './order-state-machine';
 
 /**
  * The operator's order board (GET /order/board, docs/API.md, "Доска заказов"): live orders in a light form, what
@@ -165,6 +166,66 @@ export const byStatusSince = (
 /** Start of the current calendar day in Tashkent. */
 export function tashkentDayStart(now: Date): Date {
   return new Date(`${tashkentDay(now.getTime())}T00:00:00+05:00`);
+}
+
+/** The column holding the moment of each final status; returned_to_restaurant has none, only the journal. */
+const FINISH_COLUMN = {
+  completed: 'completed_at',
+  cancelled: 'cancelled_at',
+  handed_to_external: 'external_handed_at',
+} as const;
+
+export interface FinishedFacts {
+  status: OrderStatusName;
+  completed_at: Date | null;
+  cancelled_at: Date | null;
+  external_handed_at: Date | null;
+}
+
+/**
+ * When the order reached its final status (GET /order, `finishedAt`): the status column, otherwise the journal entry
+ * (returned_to_restaurant). Null for an order that is not finished.
+ */
+export function finishedAt(
+  order: FinishedFacts,
+  eventsNewestFirst: readonly BoardEvent[],
+): Date | null {
+  if (!FINAL_STATUSES.includes(order.status)) return null;
+  const column =
+    order.status in FINISH_COLUMN
+      ? order[FINISH_COLUMN[order.status as keyof typeof FINISH_COLUMN]]
+      : null;
+  return (
+    column ?? statusEntry(order.status, eventsNewestFirst)?.created_at ?? null
+  );
+}
+
+/**
+ * Orders that reached one of `statuses` (final ones only) at or after `since`, each status by its own moment
+ * (GET /order?finished=today, the board's today.finishedCount).
+ */
+export function finishedSinceWhere(
+  since: Date,
+  statuses: readonly OrderStatusName[] = FINAL_STATUSES,
+): Prisma.customer_orderWhereInput {
+  const finals = statuses.filter((s) => FINAL_STATUSES.includes(s));
+  return {
+    OR: finals.map((status) =>
+      status in FINISH_COLUMN
+        ? {
+            status,
+            [FINISH_COLUMN[status as keyof typeof FINISH_COLUMN]]: {
+              gte: since,
+            },
+          }
+        : {
+            status,
+            events: {
+              some: { to_status: status, created_at: { gte: since } },
+            },
+          },
+    ),
+  };
 }
 
 /**

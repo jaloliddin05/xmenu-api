@@ -243,7 +243,7 @@ external`, `click`/`payme` при включённом онлайне и клю�
 
 | Метод | Путь | |
 |---|---|---|
-| GET | `/order?status=a,b&branchId=&courierId=&unassigned=true&cursor=&limit=` | `{ items, nextCursor, reminders }`: новые первыми; `unassigned=true`: доставка в `accepted`/`ready` без курьера; `reminders` — пороги напоминаний заведения в минутах (`API.md`, «Напоминания») |
+| GET | `/order?status=a,b&branchId=&courierId=&unassigned=true&finished=today&cursor=&limit=` | `{ items, nextCursor, reminders }`: новые первыми; `unassigned=true`: доставка в `accepted`/`ready` без курьера; `finished=today`: заказы, дошедшие до финального статуса сегодня по Asia/Tashkent (каждый статус по своему моменту, с `status` только эти финальные; другое значение → `400 validation_error`); у элемента `finishedAt` (момент финального статуса, у живого `null`); `reminders` — пороги напоминаний заведения в минутах (`API.md`, «Напоминания») |
 | GET | `/order/board?branchId=` | доска оператора: все живые заказы без пагинации, облегчённо (без имени, телефона гостя и журнала), признаки внимания, срок автоотмены, итоги дня (`API.md`, «Доска заказов») |
 | GET | `/order/:id` | детали + клиент + курьер + журнал статусов |
 | POST | `/order/:id/accept` `{expectedStatus?}` | принять |

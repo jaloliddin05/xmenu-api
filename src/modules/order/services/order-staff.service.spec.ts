@@ -229,3 +229,92 @@ describe('OrderStaffService: iiko in the list (docs/IIKO.md, "Ошибки и с
     expect(list.reminders.posCouriers).toBe(false);
   });
 });
+
+describe('OrderStaffService: orders finished today (GET /order?finished=today)', () => {
+  const dayStart = new Date('2026-11-23T19:00:00.000Z');
+  beforeEach(() =>
+    jest.useFakeTimers({
+      now: new Date('2026-11-24T12:00:00Z'),
+      doNotFake: ['nextTick', 'setImmediate'],
+    }),
+  );
+  afterEach(() => jest.useRealTimers());
+
+  const whereOf = (prisma: ReturnType<typeof setup>['prisma']) =>
+    (
+      prisma.customer_order.findMany.mock.calls[0] as unknown as [
+        { where: Record<string, unknown> },
+      ]
+    )[0].where;
+
+  it('every final status by its own moment since midnight in Tashkent; returned by the journal', async () => {
+    const { service, prisma } = setup([]);
+    await service.list(ORG, { finished: 'today', branchId: 'b1' });
+    expect(whereOf(prisma)).toEqual({
+      organization_id: ORG,
+      branch_id: 'b1',
+      OR: [
+        { status: 'completed', completed_at: { gte: dayStart } },
+        { status: 'cancelled', cancelled_at: { gte: dayStart } },
+        {
+          status: 'returned_to_restaurant',
+          events: {
+            some: {
+              to_status: 'returned_to_restaurant',
+              created_at: { gte: dayStart },
+            },
+          },
+        },
+        {
+          status: 'handed_to_external',
+          external_handed_at: { gte: dayStart },
+        },
+      ],
+    });
+  });
+
+  it('with a status filter only those final statuses; a live status matches nothing', async () => {
+    const { service, prisma } = setup([]);
+    await service.list(ORG, {
+      finished: 'today',
+      statuses: ['cancelled', 'accepted'],
+    });
+    expect(whereOf(prisma)).toEqual({
+      organization_id: ORG,
+      OR: [{ status: 'cancelled', cancelled_at: { gte: dayStart } }],
+    });
+  });
+
+  it('without the filter the list stays as before', async () => {
+    const { service, prisma } = setup([]);
+    await service.list(ORG, { statuses: ['completed'] });
+    expect(whereOf(prisma)).toEqual({
+      organization_id: ORG,
+      status: { in: ['completed'] },
+    });
+  });
+
+  it('each item says when it finished; a live order has null', async () => {
+    const returnedAt = new Date('2026-11-24T08:00:00Z');
+    const live = { ...orderRow([]), id: 'o2', status: 'accepted' };
+    const returned = {
+      ...orderRow([
+        { ...event('restaurant', null, 'ready'), created_at: at },
+        {
+          ...event('restaurant', null, 'returned_to_restaurant'),
+          from_status: 'problem_at_door',
+          created_at: returnedAt,
+        },
+      ]),
+      id: 'o3',
+      status: 'returned_to_restaurant',
+    };
+    const { service } = setup([orderRow([]), live, returned]);
+    const list = await service.list(ORG, {});
+    expect(list.items.map((o) => o.finishedAt)).toEqual([
+      at.toISOString(),
+      null,
+      returnedAt.toISOString(),
+    ]);
+  });
+});

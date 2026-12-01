@@ -4763,6 +4763,18 @@
             }
           },
           {
+            "name": "finished",
+            "required": false,
+            "in": "query",
+            "description": "today: only orders that reached a final status today (Asia/Tashkent), each by its own moment (finishedAt); with status, only those final statuses",
+            "schema": {
+              "enum": [
+                "today"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "cursor",
             "required": false,
             "in": "query",
@@ -12778,6 +12790,12 @@
             "nullable": true,
             "format": "date-time"
           },
+          "finishedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time",
+            "description": "When the order reached its final status (completed, cancelled, returned_to_restaurant, handed_to_external); null while live"
+          },
           "doorProblemReason": {
             "type": "string",
             "nullable": true,
@@ -12864,6 +12882,7 @@
           "trackPreparation",
           "customer",
           "courierAssignedAt",
+          "finishedAt",
           "doorProblemReason",
           "readyAt",
           "pickedUpAt",
@@ -13521,6 +13540,11 @@
             "example": 30,
             "description": "Orders completed today"
           },
+          "finishedCount": {
+            "type": "number",
+            "example": 34,
+            "description": "Orders that reached any final status today: completed, cancelled, returned to the restaurant, handed to an external service (GET /order?finished=today lists them)"
+          },
           "revenue": {
             "type": "number",
             "example": 3450000,
@@ -13530,6 +13554,7 @@
         "required": [
           "ordersCount",
           "completedCount",
+          "finishedCount",
           "revenue"
         ]
       },

@@ -51,6 +51,7 @@ describe('GET /order/board', () => {
   let rows: Record<string, unknown>[];
   let findMany: jest.Mock;
   let placedWhere: unknown;
+  let finishedWhere: unknown;
   let trackPreparation: boolean;
   let integration: { status: string; courier_mode: string } | null;
 
@@ -67,8 +68,12 @@ describe('GET /order/board', () => {
       customer_order: {
         findMany,
         count: jest.fn(async ({ where }) => {
-          placedWhere = where;
-          return 7;
+          if (where.placed_at) {
+            placedWhere = where;
+            return 7;
+          }
+          finishedWhere = where;
+          return 9;
         }),
         aggregate: jest.fn(async () => ({
           _count: { _all: 4 },
@@ -205,6 +210,7 @@ describe('GET /order/board', () => {
       ordersCount: 7,
       completedCount: 4,
       revenue: 480_000,
+      finishedCount: 9,
     });
     expect(res.body.completedTodayCount).toBe(4);
 
@@ -234,6 +240,16 @@ describe('GET /order/board', () => {
     expect(placedWhere).toEqual({
       organization_id: ORG,
       placed_at: { gte: new Date('2026-11-23T19:00:00.000Z') },
+    });
+    // Every final status today, each by its own moment (the "finished today" counter)
+    expect(finishedWhere).toMatchObject({
+      organization_id: ORG,
+      OR: expect.arrayContaining([
+        {
+          status: 'cancelled',
+          cancelled_at: { gte: new Date('2026-11-23T19:00:00.000Z') },
+        },
+      ]),
     });
   });
 
@@ -305,5 +321,61 @@ describe('GET /order/board', () => {
 
   it('without a token: 401', async () => {
     await request(app.getHttpServer()).get('/order/board').expect(401);
+  });
+});
+
+describe('GET /order?finished', () => {
+  let app: INestApplication;
+  const list = jest.fn(async () => ({ items: [], nextCursor: null }));
+
+  beforeAll(async () => {
+    app = await createHttpApp(
+      {
+        controllers: [StaffOrderController],
+        providers: [
+          { provide: OrderStaffService, useValue: { list } },
+          { provide: OrderBoardService, useValue: {} },
+        ],
+      },
+      [{ id: 'operator', role: 'operator', organization: { id: ORG } }],
+    );
+  });
+  afterAll(() => app.close());
+  beforeEach(() => list.mockClear());
+
+  const get = (query: string) =>
+    request(app.getHttpServer())
+      .get(`/order${query}`)
+      .set('Authorization', `Bearer ${staffToken('operator')}`);
+
+  it('today reaches the service with the branch and the final statuses asked for', async () => {
+    await get(
+      `?finished=today&branchId=${BRANCH}&status=cancelled,unknown`,
+    ).expect(200);
+    expect(list).toHaveBeenCalledWith(
+      ORG,
+      expect.objectContaining({
+        finished: 'today',
+        branchId: BRANCH,
+        statuses: ['cancelled'],
+      }),
+    );
+  });
+
+  it('any other value is a field error, the list is not read', async () => {
+    const res = await get('?finished=yesterday').expect(400);
+    expect(res.body.code).toBe('validation_error');
+    expect(res.body.fields).toEqual([
+      expect.objectContaining({ field: 'finished', code: 'is_in' }),
+    ]);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('without it nothing changes', async () => {
+    await get('').expect(200);
+    expect(list).toHaveBeenCalledWith(
+      ORG,
+      expect.objectContaining({ finished: undefined }),
+    );
   });
 });

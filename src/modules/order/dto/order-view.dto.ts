@@ -304,6 +304,14 @@ export class StaffOrderViewDto extends OrderViewDto {
   @ApiProperty({
     type: String,
     nullable: true,
+    format: 'date-time',
+    description:
+      'When the order reached its final status (completed, cancelled, returned_to_restaurant, handed_to_external); null while live',
+  })
+  finishedAt: string | null;
+  @ApiProperty({
+    type: String,
+    nullable: true,
     description: 'refused: changed_mind | wrong_order | quality | other',
   })
   doorProblemReason: string | null;

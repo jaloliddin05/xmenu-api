@@ -33,6 +33,7 @@ import { OrderBoardDto } from '../dto/order-board.dto';
 import { OrderBoardService } from '../services/order-board.service';
 import { OrderStaffService } from '../services/order-staff.service';
 import { StaffAccess } from 'src/modules/auth/access/staff-access.decorator';
+import { fieldError } from 'src/infra/validators/validation-errors';
 
 /** Restoran paneli: kelgan buyurtmalar va ularni boshqarish. Tenant — tokendagi organization. */
 @ApiTags('Orders (staff)')
@@ -67,6 +68,13 @@ export class StaffOrderController {
     description:
       'Comma-separated states of the transfer to iiko: failed,needs_street (docs/API.md, "Передача заказа в iiko")',
   })
+  @ApiQuery({
+    name: 'finished',
+    required: false,
+    enum: ['today'],
+    description:
+      'today: only orders that reached a final status today (Asia/Tashkent), each by its own moment (finishedAt); with status, only those final statuses',
+  })
   @ApiQuery({ name: 'cursor', required: false })
   @ApiQuery({ name: 'limit', required: false })
   list(
@@ -76,9 +84,12 @@ export class StaffOrderController {
     @Query('courierId') courierId?: string,
     @Query('unassigned') unassigned?: string,
     @Query('posState') posState?: string,
+    @Query('finished') finished?: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
   ) {
+    if (finished !== undefined && finished !== 'today')
+      throw fieldError('finished', 'is_in', 'finished must be today');
     const statuses = (status ?? '')
       .split(',')
       .map((s) => s.trim())
@@ -94,6 +105,7 @@ export class StaffOrderController {
         .split(',')
         .map((s) => s.trim())
         .filter((s) => (POS_ORDER_STATES as readonly string[]).includes(s)),
+      finished,
       cursor,
       limit: limit ? Number(limit) : undefined,
     });

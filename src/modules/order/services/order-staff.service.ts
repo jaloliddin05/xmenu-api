@@ -3,9 +3,15 @@ import { Injectable } from '@nestjs/common';
 import { PosOrderState, Prisma } from '@prisma/client';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import {
+  FINAL_STATUSES,
   nextRestaurantStatus,
   OrderStatusName,
 } from '../domain/order-state-machine';
+import {
+  finishedAt,
+  finishedSinceWhere,
+  tashkentDayStart,
+} from '../domain/order-board';
 import {
   InvalidTransitionError,
   OrderNotFoundError,
@@ -138,6 +144,11 @@ export class OrderStaffService {
       // The operator sees the whole courier, the guest only the name (toOrderView)
       courier: order.courier,
       courierAssignedAt: order.courier_assigned_at?.toISOString() ?? null,
+      finishedAt:
+        finishedAt(
+          { ...order, status: order.status as OrderStatusName },
+          [...order.events].reverse(),
+        )?.toISOString() ?? null,
       doorProblemReason: order.door_problem_reason,
       readyAt: order.ready_at?.toISOString() ?? null,
       pickedUpAt: order.picked_up_at?.toISOString() ?? null,
@@ -186,6 +197,8 @@ export class OrderStaffService {
       unassigned?: boolean;
       /** Orders in this state of the transfer to iiko (failed, needs_street, ...) */
       posStates?: string[];
+      /** Only orders finished today (Asia/Tashkent), each final status by its own moment */
+      finished?: 'today';
       cursor?: string;
       limit?: number;
     },
@@ -195,7 +208,14 @@ export class OrderStaffService {
     const rows = await this.prisma.customer_order.findMany({
       where: {
         organization_id: organizationId,
-        ...(q.statuses?.length ? { status: { in: q.statuses } } : {}),
+        ...(q.finished
+          ? finishedSinceWhere(
+              tashkentDayStart(new Date()),
+              q.statuses?.length ? q.statuses : FINAL_STATUSES,
+            )
+          : q.statuses?.length
+            ? { status: { in: q.statuses } }
+            : {}),
         ...(q.branchId ? { branch_id: q.branchId } : {}),
         ...(q.courierId ? { courier_id: q.courierId } : {}),
         ...(q.unassigned

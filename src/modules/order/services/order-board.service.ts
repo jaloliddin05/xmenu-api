@@ -5,6 +5,7 @@ import {
   acceptDeadlineAt,
   attention,
   byStatusSince,
+  finishedSinceWhere,
   itemsSummary,
   queuePositions,
   shortAddress,
@@ -44,51 +45,61 @@ export class OrderBoardService {
     };
     const dayStart = tashkentDayStart(now);
 
-    const [settings, pos, kitchen, rows, placedToday, completedToday] =
-      await Promise.all([
-        this.settings.get(organizationId),
-        posReminders(this.prisma, organizationId),
-        loadKitchenMode(this.prisma, this.settings, organizationId),
-        this.prisma.customer_order.findMany({
-          where: { ...scope, status: { in: [...LIVE_STATUSES] } },
-          select: {
-            id: true,
-            number: true,
-            status: true,
-            fulfillment: true,
-            version: true,
-            created_at: true,
-            address_snapshot: true,
-            total: true,
-            currency: true,
-            payment_method: true,
-            cash_change_from: true,
-            courier_id: true,
-            accepted_at: true,
-            ready_at: true,
-            picked_up_at: true,
-            courier: { select: { id: true, name: true } },
-            pos_order: { select: { state: true } },
-            items: { select: { name: true, quantity: true, position: true } },
-            events: {
-              select: { from_status: true, to_status: true, created_at: true },
-              orderBy: { id: 'desc' },
-            },
+    const [
+      settings,
+      pos,
+      kitchen,
+      rows,
+      placedToday,
+      completedToday,
+      finishedToday,
+    ] = await Promise.all([
+      this.settings.get(organizationId),
+      posReminders(this.prisma, organizationId),
+      loadKitchenMode(this.prisma, this.settings, organizationId),
+      this.prisma.customer_order.findMany({
+        where: { ...scope, status: { in: [...LIVE_STATUSES] } },
+        select: {
+          id: true,
+          number: true,
+          status: true,
+          fulfillment: true,
+          version: true,
+          created_at: true,
+          address_snapshot: true,
+          total: true,
+          currency: true,
+          payment_method: true,
+          cash_change_from: true,
+          courier_id: true,
+          accepted_at: true,
+          ready_at: true,
+          picked_up_at: true,
+          courier: { select: { id: true, name: true } },
+          pos_order: { select: { state: true } },
+          items: { select: { name: true, quantity: true, position: true } },
+          events: {
+            select: { from_status: true, to_status: true, created_at: true },
+            orderBy: { id: 'desc' },
           },
-        }),
-        this.prisma.customer_order.count({
-          where: { ...scope, placed_at: { gte: dayStart } },
-        }),
-        this.prisma.customer_order.aggregate({
-          where: {
-            ...scope,
-            status: 'completed',
-            completed_at: { gte: dayStart },
-          },
-          _count: { _all: true },
-          _sum: { total: true },
-        }),
-      ]);
+        },
+      }),
+      this.prisma.customer_order.count({
+        where: { ...scope, placed_at: { gte: dayStart } },
+      }),
+      this.prisma.customer_order.aggregate({
+        where: {
+          ...scope,
+          status: 'completed',
+          completed_at: { gte: dayStart },
+        },
+        _count: { _all: true },
+        _sum: { total: true },
+      }),
+      this.prisma.customer_order.count({
+        where: { ...scope, ...finishedSinceWhere(dayStart) },
+      }),
+    ]);
 
     const thresholds = {
       pickupReminderMinutes: settings.pickupReminderMinutes,
@@ -170,6 +181,7 @@ export class OrderBoardService {
         ordersCount: placedToday,
         completedCount,
         revenue: completedToday._sum.total ?? 0,
+        finishedCount: finishedToday,
       },
       completedTodayCount: completedCount,
     };
