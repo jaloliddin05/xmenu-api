@@ -60,6 +60,11 @@ export class FakeLiveTransport implements LiveTransport {
     return Promise.resolve();
   }
 
+  /** The fan-out was cut and came back (a Redis restart): listeners are told, nothing published is replayed. */
+  reconnect() {
+    for (const l of this.listeners) l.reconnected();
+  }
+
   close() {
     this.listeners = [];
     return Promise.resolve();

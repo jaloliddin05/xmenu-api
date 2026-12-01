@@ -176,6 +176,36 @@ describe('LiveEventBus', () => {
     expect(dropped).toEqual([ORG]);
   });
 
+  it('a deleted venue closes its streams on every process, only that venue', async () => {
+    const second = new LiveEventBus(transport);
+    await second.onModuleInit();
+    const closed: string[] = [];
+    const off = second.onOrgClosed(ORG, () => closed.push('a'));
+    second.onOrgClosed(ORG, () => closed.push('b'));
+    second.onOrgClosed('org-2', () => closed.push('other'));
+    await bus.closeOrg(ORG);
+    expect(closed).toEqual(['a', 'b']);
+    expect(transport.controls.pop()).toEqual({
+      channel: 'close',
+      message: `org:${ORG}`,
+    });
+    off();
+    await bus.closeOrg(ORG);
+    expect(closed).toEqual(['a', 'b', 'b']);
+  });
+
+  it('a reconnect of the fan-out reaches every registered stream of this process and counts as resyncs', async () => {
+    const told: string[] = [];
+    bus.onReconnect(() => told.push('a'));
+    const off = bus.onReconnect(() => told.push('b'));
+    transport.reconnect();
+    expect(told).toEqual(['a', 'b']);
+    expect(bus.counters.resyncs).toBe(2);
+    off();
+    transport.reconnect();
+    expect(told).toEqual(['a', 'b', 'a']);
+  });
+
   it('an unsubscribed listener hears nothing', async () => {
     const got: LiveEvent[] = [];
     const off = bus.subscribe(ORG, (e) => got.push(e));

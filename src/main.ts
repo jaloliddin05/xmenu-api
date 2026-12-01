@@ -13,6 +13,8 @@ import { StepUpAuditInterceptor } from './modules/auth/step-up/step-up-audit.int
 import { OwnerSecurityNotifier } from './modules/auth/step-up/owner-security-notifier.service';
 import { checkEnvAtStartup } from './config/env/startup-check';
 import { parseTrustProxy } from './infra/http/trust-proxy';
+import { DASHBOARD_MIN_VERSION_HEADER } from './infra/http/dashboard-min-version';
+import { REQUEST_ID_HEADER } from './infra/errors/request-id';
 import { LiveMutationInterceptor } from './modules/live/live-mutation.interceptor';
 import { LiveEventBus } from './modules/live/live-event-bus';
 import { RevalidateService } from './modules/revalidate-queue/revalidate.service';
@@ -41,6 +43,8 @@ async function bootstrap() {
   // credentialed rejimda yuborish imkonini beradi.
   app.enableCors({
     origin: true,
+    // Read by the dashboard: its forced update (DASHBOARD_MIN_VERSION) and the request id of an error
+    exposedHeaders: [DASHBOARD_MIN_VERSION_HEADER, REQUEST_ID_HEADER],
   });
 
   configureStatic(app);

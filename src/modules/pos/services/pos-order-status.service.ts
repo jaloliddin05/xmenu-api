@@ -1,5 +1,6 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
+import { LiveEventBus } from 'src/modules/live/live-event-bus';
 import {
   LIVE_STATUSES,
   type OrderStatusName,
@@ -43,6 +44,7 @@ export class PosOrderStatusService {
     private readonly transitions: OrderTransitionService,
     private readonly restaurant: RestaurantNotifierService,
     private readonly queue: PosOrderQueue,
+    @Optional() private readonly live?: LiveEventBus,
   ) {}
 
   /** What iiko reported about one order of this integration. */
@@ -196,7 +198,15 @@ export class PosOrderStatusService {
         sent_at: true,
         alerted: true,
         integration_id: true,
-        order: { select: { status: true } },
+        order: {
+          select: {
+            id: true,
+            organization_id: true,
+            branch_id: true,
+            status: true,
+            version: true,
+          },
+        },
         integration: {
           select: {
             id: true,
@@ -248,6 +258,11 @@ export class PosOrderStatusService {
       await this.queue.silence(orderId, 1, POS_SILENCE_MS, now);
     } else if (stage === 1) {
       await this.queue.silence(orderId, 2, POS_SILENCE_LAST_MS, now);
+    } else {
+      // Quiet through both questions: the board puts the order among those needing the operator (pos_silent)
+      await this.live?.order(row.order, 'order.attention', {
+        code: 'pos_silent',
+      });
     }
   }
 }

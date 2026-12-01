@@ -10,6 +10,7 @@ import { CurrentTenant } from 'src/modules/tenant/current-tenant.decorator';
 import type { Tenant } from 'src/modules/tenant/tenant.service';
 import { PublicDeliveryAreaDto } from '../dto/delivery-area.dto';
 import { DeliveryAreaService } from '../services/delivery-area.service';
+import { LIVE_PUBLIC_CACHE_CONTROL } from 'src/infra/http/cache-control';
 
 /**
  * Guest map: the venue delivery area. Not in GET /tenant/config (the geometry is large and changes rarely):
@@ -29,7 +30,7 @@ export class DeliveryAreaPublicController {
   constructor(private readonly area: DeliveryAreaService) {}
 
   @Get('area')
-  @Header('Cache-Control', 'public, max-age=300')
+  @Header('Cache-Control', LIVE_PUBLIC_CACHE_CONTROL)
   // One URL for every venue: a browser shares its cache across the subdomains of one site
   @Header('Vary', 'X-Tenant-Id')
   @ApiOperation({
@@ -39,7 +40,7 @@ export class DeliveryAreaPublicController {
   @ApiOkResponse({
     type: PublicDeliveryAreaDto,
     headers: {
-      'Cache-Control': { description: 'public, max-age=300' },
+      'Cache-Control': { description: LIVE_PUBLIC_CACHE_CONTROL },
       Vary: { description: 'X-Tenant-Id' },
       ETag: {
         description: 'Send it back as If-None-Match: 304 while unchanged',

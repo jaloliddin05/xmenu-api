@@ -7,6 +7,7 @@ import { customerAuthEnvIssues } from 'src/modules/auth/customer-auth.config';
 import { parsePaymentConfigKey } from 'src/modules/payment/domain/payment-crypto';
 import { platformDomainFrom } from 'src/modules/tenant/host';
 import { trustProxyEnvIssues } from 'src/infra/http/trust-proxy';
+import { dashboardVersionEnvIssues } from 'src/infra/http/dashboard-min-version';
 import { staffAuthEnvIssues } from '../index';
 import { stepUpEnvIssues } from 'src/modules/auth/step-up/step-up.config';
 import {
@@ -132,6 +133,10 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   // Public event streams per process: modules/live/live-stream.service.ts
   int('LIVE_PUBLIC_IP_LIMIT'),
   int('LIVE_PUBLIC_MAX_STREAMS'),
+  // Guest order streams per IP and process (separate from staff): modules/live/live-stream.service.ts
+  int('LIVE_GUEST_IP_LIMIT'),
+  // Oldest dashboard build that works with this API; format: dashboardVersionEnvIssues
+  str('DASHBOARD_MIN_VERSION'),
   // Retention of personal data (modules/privacy/retention-cutoffs.ts)
   int('ORDER_PII_RETENTION_DAYS'),
   int('PAYMENT_FAILED_TTL_HOURS'),
@@ -397,6 +402,7 @@ export function validateEnv(env: Env = process.env): EnvReport {
     revalidateEnvIssues(env),
     trustProxyEnvIssues(env),
     webPushEnvIssues(env),
+    dashboardVersionEnvIssues(env),
   ];
   return {
     production: isProduction(env),

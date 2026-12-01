@@ -8,11 +8,15 @@ export type LiveControl =
   /** `staff:<sid>` or `guest:<sid>`: the login was ended, its streams close now */
   | 'revoke'
   /** `tenant:<orgId>`: in-process caches of the venue are dropped (tenant, order settings) */
-  | 'invalidate';
+  | 'invalidate'
+  /** `org:<orgId>`: the venue was deleted, every stream of it closes now */
+  | 'close';
 
 export interface LiveTransportHandlers {
   event(orgId: string, id: string, payload: string): void;
   control(channel: LiveControl, message: string): void;
+  /** The fan-out was cut and is back: whatever was published in between never reached this process */
+  reconnected(): void;
 }
 
 /**
@@ -100,6 +104,16 @@ export class RedisLiveTransport implements LiveTransport {
   async listen(handlers: LiveTransportHandlers): Promise<void> {
     // A subscribed connection cannot run other commands: a dedicated one per process
     const sub = (this.subscriber = this.redis.duplicate());
+    // ioredis subscribes again by itself after a reconnect, but a PUBLISH during the gap is gone: the streams of
+    // this process are told to refetch (resync). The first `ready` is the initial connect, not a gap.
+    let cut = false;
+    sub.on('close', () => (cut = true));
+    sub.on('reconnecting', () => (cut = true));
+    sub.on('ready', () => {
+      if (!cut) return;
+      cut = false;
+      handlers.reconnected();
+    });
     sub.on('pmessage', (_pattern: string, channel: string, message: string) => {
       if (channel.startsWith(ORG_CHANNEL)) {
         const space = message.indexOf(' ');

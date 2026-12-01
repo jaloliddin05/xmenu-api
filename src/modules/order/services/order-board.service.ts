@@ -76,7 +76,9 @@ export class OrderBoardService {
           ready_at: true,
           picked_up_at: true,
           courier: { select: { id: true, name: true } },
-          pos_order: { select: { state: true } },
+          pos_order: {
+            select: { state: true, pos_event_at: true, sent_at: true },
+          },
           items: { select: { name: true, quantity: true, position: true } },
           events: {
             select: { from_status: true, to_status: true, created_at: true },
@@ -160,6 +162,8 @@ export class OrderBoardService {
               ready_at: o.ready_at,
               picked_up_at: o.picked_up_at,
               pos_state: o.pos_order?.state ?? null,
+              pos_heard_at:
+                o.pos_order?.pos_event_at ?? o.pos_order?.sent_at ?? null,
             },
             entry?.from_status ?? null,
             thresholds,

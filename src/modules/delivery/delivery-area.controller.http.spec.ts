@@ -411,7 +411,7 @@ describe('Venue delivery area: owner, region catalog, guest map and quote', () =
     it('no area: parts null, cached publicly with an ETag per venue', async () => {
       const res = await guest().expect(200);
       expect(res.body).toEqual({ parts: null, attribution: null });
-      expect(res.headers['cache-control']).toBe('public, max-age=300');
+      expect(res.headers['cache-control']).toBe('public, no-cache');
       expect(res.headers.vary).toMatch(/X-Tenant-Id/i);
       expect(res.headers.etag).toEqual(expect.any(String));
     });

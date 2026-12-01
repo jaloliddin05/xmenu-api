@@ -15,6 +15,7 @@ import {
   deliveryPaymentMethods,
   pickupPaymentMethods,
 } from '../domain/delivery-payment';
+import { LIVE_PUBLIC_CACHE_CONTROL } from 'src/infra/http/cache-control';
 
 /**
  * Savat hisob-kitobi uchun sozlamalar: olib ketish minimumi va hozir yoqilgan to'lov usullari (yetkazish va
@@ -37,7 +38,7 @@ export class CheckoutConfigController {
   ) {}
 
   @Get()
-  @Header('Cache-Control', 'public, max-age=30')
+  @Header('Cache-Control', LIVE_PUBLIC_CACHE_CONTROL)
   @Header('Vary', 'X-Tenant-Id')
   @ApiOperation({
     summary:

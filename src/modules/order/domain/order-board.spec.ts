@@ -28,6 +28,7 @@ const order = (extra: Partial<BoardOrderFacts> = {}): BoardOrderFacts => ({
   ready_at: null,
   picked_up_at: null,
   pos_state: null,
+  pos_heard_at: null,
   ...extra,
 });
 
@@ -112,6 +113,34 @@ describe('attention', () => {
         now,
       ),
     ).toEqual(['pos_needs_action']);
+  });
+
+  it('pos_silent: sent to iiko, accepted or preparing, nothing heard through both checks (75 minutes)', () => {
+    const sent = (status: BoardOrderFacts['status'], heard: number) =>
+      attention(
+        order({
+          status,
+          courier_id: 'c',
+          pos_state: 'sent',
+          pos_heard_at: minutesAgo(heard),
+        }),
+        'pending_acceptance',
+        T,
+        now,
+      );
+    expect(sent('accepted', 75)).toEqual(['pos_silent']);
+    expect(sent('preparing', 120)).toEqual(['pos_silent']);
+    expect(sent('accepted', 74)).toEqual([]);
+    expect(sent('ready', 120)).toEqual([]);
+    // marked by hand or not sent: iiko does not lead the order
+    expect(
+      attention(
+        order({ pos_state: 'manual', pos_heard_at: minutesAgo(120) }),
+        null,
+        { ...T, posCouriers: true },
+        now,
+      ),
+    ).toEqual([]);
   });
 
   it('iiko couriers: Xmenu courier codes are off, the iiko one stays', () => {

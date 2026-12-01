@@ -39,6 +39,8 @@ export class LiveEventBus implements OnModuleInit, OnModuleDestroy {
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly controls = new Map<string, Set<() => void>>();
   private readonly invalidators = new Set<(orgId: string) => void>();
+  private readonly closers = new Map<string, Set<() => void>>();
+  private readonly reconnects = new Set<() => void>();
   /** Counters for the periodic stats line (LiveStatsService) */
   readonly counters = { events: 0, resyncs: 0, failures: 0 };
 
@@ -50,6 +52,7 @@ export class LiveEventBus implements OnModuleInit, OnModuleDestroy {
     await this.transport.listen({
       event: (orgId, id, payload) => this.deliver(orgId, id, payload),
       control: (channel, message) => this.onControl(channel, message),
+      reconnected: () => this.onReconnected(),
     });
   }
 
@@ -172,6 +175,43 @@ export class LiveEventBus implements OnModuleInit, OnModuleDestroy {
     return () => this.invalidators.delete(cb);
   }
 
+  /** The venue was deleted: every stream of it closes on every process (logins are not ended). */
+  async closeOrg(orgId: string): Promise<void> {
+    try {
+      await this.transport.control('close', `org:${orgId}`);
+    } catch (e) {
+      this.logger.warn(
+        `closing streams of a venue not published: ${errorMessage(e)}`,
+      );
+    }
+  }
+
+  onOrgClosed(orgId: string, cb: () => void): () => void {
+    let set = this.closers.get(orgId);
+    if (!set) this.closers.set(orgId, (set = new Set()));
+    set.add(cb);
+    return () => {
+      set.delete(cb);
+      if (set.size === 0) this.closers.delete(orgId);
+    };
+  }
+
+  /** Called after the fan-out of this process was cut and is back: events of the gap never arrived. */
+  onReconnect(cb: () => void): () => void {
+    this.reconnects.add(cb);
+    return () => this.reconnects.delete(cb);
+  }
+
+  private onReconnected() {
+    this.logger.warn(
+      `event fan-out reconnected, ${this.reconnects.size} open streams get resync`,
+    );
+    for (const cb of [...this.reconnects]) {
+      this.counters.resyncs++;
+      cb();
+    }
+  }
+
   private resync(): 'resync' {
     this.counters.resyncs++;
     return 'resync';
@@ -197,6 +237,9 @@ export class LiveEventBus implements OnModuleInit, OnModuleDestroy {
     } else if (channel === 'invalidate' && message.startsWith('tenant:')) {
       const orgId = message.slice('tenant:'.length);
       for (const cb of this.invalidators) cb(orgId);
+    } else if (channel === 'close' && message.startsWith('org:')) {
+      const orgId = message.slice('org:'.length);
+      for (const cb of [...(this.closers.get(orgId) ?? [])]) cb();
     }
   }
 }

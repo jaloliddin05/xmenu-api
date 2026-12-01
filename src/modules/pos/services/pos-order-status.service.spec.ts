@@ -22,8 +22,10 @@ describe('PosOrderStatusService', () => {
   let orders: PosOrderService;
   let service: PosOrderStatusService;
   let env: NodeJS.ProcessEnv;
+  let live: { order: jest.Mock };
 
   beforeEach(() => {
+    live = { order: jest.fn(async () => undefined) };
     env = { ...process.env };
     t = fakePosOrderWorld();
     Object.assign(t.world.pos, { state: 'sent', attempts: 1 });
@@ -45,6 +47,7 @@ describe('PosOrderStatusService', () => {
       t.transitions as any,
       t.restaurant as any,
       t.queue as any,
+      live as any,
     );
   });
 
@@ -238,11 +241,27 @@ describe('PosOrderStatusService', () => {
         expect.any(Number),
       );
 
+      expect(live.order).not.toHaveBeenCalled();
+
       t.queue.silence.mockClear();
       await service.silence(ORDER, 2);
       expect(t.provider.orders).toHaveBeenCalledTimes(2);
       expect(t.queue.silence).not.toHaveBeenCalled();
       expect(t.restaurant.alertPos).not.toHaveBeenCalled();
+      // quiet through both questions: the board shows it to the operator
+      expect(live.order).toHaveBeenCalledTimes(1);
+      expect(live.order).toHaveBeenCalledWith(
+        expect.objectContaining({ id: ORDER, organization_id: 'org-1' }),
+        'order.attention',
+        { code: 'pos_silent' },
+      );
+    });
+
+    it('the second question finding a change iiko did not send raises no pos_silent', async () => {
+      t.provider.orders.mockResolvedValue([info('CookingStarted')] as never);
+      await service.silence(ORDER, 2);
+      expect(alerts()).toEqual([{ kind: 'statuses_late' }]);
+      expect(live.order).not.toHaveBeenCalled();
     });
 
     it('a change iiko did not send: applied, the branch chat is told once, the order is followed further', async () => {

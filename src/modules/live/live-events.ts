@@ -46,7 +46,12 @@ export interface LiveEvent {
   envelope: LiveEnvelope;
 }
 
-export type CloseReason = 'token_expired' | 'revoked' | 'finished';
+export type CloseReason =
+  | 'token_expired'
+  | 'revoked'
+  | 'finished'
+  /** The venue was deleted: the client stops, a new stream would get 404 */
+  | 'org_deleted';
 
 /** How long missed events are kept for Last-Event-ID; an older id gets `resync`. */
 export const LIVE_BUFFER_MS = 5 * 60_000;

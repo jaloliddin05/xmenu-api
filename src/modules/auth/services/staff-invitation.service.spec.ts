@@ -16,8 +16,10 @@ describe('StaffInvitationService', () => {
   let deps: ReturnType<typeof makeStaffAuthDeps>;
   let service: StaffInvitationService;
   let orgId: string;
+  let live: { orgChanged: jest.Mock };
 
   beforeEach(async () => {
+    live = { orgChanged: jest.fn(async () => undefined) };
     deps = makeStaffAuthDeps();
     service = new StaffInvitationService(
       deps.db as any,
@@ -28,6 +30,7 @@ describe('StaffInvitationService', () => {
       deps.sms,
       staffTestConfig,
       deps.smsBudget,
+      live as any,
     );
     const owner = await deps.db.user.create({
       data: { phone: '+998901234567', isActive: true },
@@ -125,6 +128,14 @@ describe('StaffInvitationService', () => {
       expect(JSON.stringify(deps.db.events)).not.toContain(PASSWORD);
     });
 
+    it("tells the owner's open screens that the staff list changed", async () => {
+      await invitation();
+      await requestCode();
+      await accept(deps.sms.lastCode());
+      expect(live.orgChanged).toHaveBeenCalledTimes(1);
+      expect(live.orgChanged).toHaveBeenCalledWith(orgId, ['staff']);
+    });
+
     it('a wrong code creates nothing', async () => {
       await invitation();
       await requestCode();
@@ -133,6 +144,7 @@ describe('StaffInvitationService', () => {
         accept(code === '000000' ? '111111' : '000000'),
       ).rejects.toMatchObject({ code: 'invalid_code' });
       expect(deps.db.users.some((u) => u.phone === OP_PHONE)).toBe(false);
+      expect(live.orgChanged).not.toHaveBeenCalled();
     });
 
     it('the code works once', async () => {

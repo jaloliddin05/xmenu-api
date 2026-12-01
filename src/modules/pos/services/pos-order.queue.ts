@@ -11,10 +11,7 @@ import type { PosOrderInfo } from '../provider/pos-provider';
  * minute is not taken (docs/IIKO.md, "Ошибки и сбои").
  */
 export const POS_COMMAND_CHECK_AFTER_MS = 60_000;
-/** Quiet time after which the status of a sent order is asked once (no webhook about it since) */
-export const POS_SILENCE_MS = 15 * 60_000;
-/** The second and last question when the first one found nothing new */
-export const POS_SILENCE_LAST_MS = 60 * 60_000;
+export { POS_SILENCE_LAST_MS, POS_SILENCE_MS } from '../domain/pos-silence';
 /** Tries of one webhook order event (confirm, Telegram), the first pause 5 s, then doubled */
 export const POS_EVENT_ATTEMPTS = 5;
 const POS_EVENT_BACKOFF_MS = 5_000;

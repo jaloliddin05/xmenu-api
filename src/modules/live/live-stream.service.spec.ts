@@ -4,9 +4,11 @@ import { LiveEventBus } from './live-event-bus';
 import { LiveEventsController } from './live-events.controller';
 import { LIVE_HEARTBEAT_MS } from './live-events';
 import {
+  DEFAULT_GUEST_IP_LIMIT,
   DEFAULT_PUBLIC_LIMITS,
   LIVE_LIMITS,
   LiveStreamService,
+  guestStreamIpLimit,
   publicStreamLimits,
 } from './live-stream.service';
 import { FakeLiveTransport } from './live-transport.fake';
@@ -52,14 +54,88 @@ const flush = () => new Promise((r) => setImmediate(r));
 describe('LiveStreamService', () => {
   let bus: LiveEventBus;
   let streams: LiveStreamService;
+  let transport: FakeLiveTransport;
+  const saved = { ...process.env };
 
   beforeEach(async () => {
-    bus = new LiveEventBus(new FakeLiveTransport());
+    transport = new FakeLiveTransport();
+    bus = new LiveEventBus(transport);
     await bus.onModuleInit();
     streams = new LiveStreamService(bus);
   });
 
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    process.env = { ...saved };
+  });
+
+  const openStaff = async (orgId = ORG) => {
+    const h = fakeHttp();
+    await streams.serve(h.req, h.res, {
+      audience: 'staff',
+      orgId,
+      limits: {},
+    });
+    return h;
+  };
+
+  it('a reconnect of the fan-out (Redis restart) sends `resync` to every open stream of the process', async () => {
+    const a = await openStaff();
+    const b = await openStaff('org-2');
+    transport.reconnect();
+    expect(a.frames().map((f) => f.event)).toEqual(['ready', 'resync']);
+    expect(b.frames().map((f) => f.event)).toEqual(['ready', 'resync']);
+    a.disconnect();
+    // a closed stream is no longer told
+    transport.reconnect();
+    expect(a.frames().filter((f) => f.event === 'resync')).toHaveLength(1);
+    expect(b.frames().filter((f) => f.event === 'resync')).toHaveLength(2);
+    b.disconnect();
+  });
+
+  it('a deleted venue closes its streams with `bye org_deleted`, other venues keep theirs', async () => {
+    const own = await openStaff();
+    const h = fakeHttp();
+    await streams.serve(h.req, h.res, {
+      audience: 'guest',
+      orgId: ORG,
+      limits: { guest: 'g' },
+    });
+    const other = await openStaff('org-2');
+
+    await bus.closeOrg(ORG);
+
+    for (const s of [own, h]) {
+      expect(s.ended()).toBe(true);
+      expect(s.frames().pop()).toEqual({
+        event: 'bye',
+        data: { reason: 'org_deleted' },
+      });
+    }
+    expect(other.ended()).toBe(false);
+    expect(streams.gauges.staff).toBe(1);
+    other.disconnect();
+  });
+
+  it('`ready` of a staff stream carries DASHBOARD_MIN_VERSION when it is set, other streams get nothing', async () => {
+    process.env.DASHBOARD_MIN_VERSION = '1.2.0';
+    const staff = await openStaff();
+    const pub = fakeHttp();
+    await streams.serve(pub.req, pub.res, {
+      audience: 'public',
+      orgId: ORG,
+      limits: {},
+    });
+    expect(staff.frames()[0]).toMatchObject({
+      event: 'ready',
+      data: { dashboardMinVersion: '1.2.0' },
+    });
+    expect(pub.frames()[0]).toMatchObject({ event: 'ready', data: {} });
+    delete process.env.DASHBOARD_MIN_VERSION;
+    const off = await openStaff();
+    expect(off.frames()[0]).toMatchObject({ event: 'ready', data: {} });
+    for (const s of [staff, pub, off]) s.disconnect();
+  });
 
   it('closes with `bye token_expired` when the access token expires', async () => {
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
@@ -165,7 +241,7 @@ describe('limits of public streams', () => {
     process.env = { ...saved };
   });
 
-  const open = (audience: 'public' | 'staff', ip: string) => {
+  const open = (audience: 'public' | 'staff' | 'guest', ip: string) => {
     const h = fakeHttp();
     return streams
       .serve(h.req, h.res, { audience, orgId: ORG, limits: { ip } })
@@ -204,6 +280,30 @@ describe('limits of public streams', () => {
     for (let i = 0; i < LIVE_LIMITS.ip; i++)
       hs.push(await open('staff', '3.3.3.3'));
     await expect(open('staff', '3.3.3.3')).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'rate_limited' }),
+    });
+    for (const h of hs) h.disconnect();
+  });
+
+  it('guests: 1000 per IP by default, LIVE_GUEST_IP_LIMIT otherwise', () => {
+    expect(guestStreamIpLimit({})).toBe(DEFAULT_GUEST_IP_LIMIT);
+    expect(guestStreamIpLimit({ LIVE_GUEST_IP_LIMIT: '7' } as never)).toBe(7);
+    expect(guestStreamIpLimit({ LIVE_GUEST_IP_LIMIT: '0' } as never)).toBe(
+      DEFAULT_GUEST_IP_LIMIT,
+    );
+  });
+
+  it('guest order pages of one IP go beyond the 50 of staff up to their own limit, staff keep their 50', async () => {
+    process.env.LIVE_GUEST_IP_LIMIT = String(LIVE_LIMITS.ip + 5);
+    const hs: Awaited<ReturnType<typeof open>>[] = [];
+    for (let i = 0; i < LIVE_LIMITS.ip + 5; i++)
+      hs.push(await open('guest', '4.4.4.4'));
+    await expect(open('guest', '4.4.4.4')).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'rate_limited' }),
+    });
+    for (let i = 0; i < LIVE_LIMITS.ip; i++)
+      hs.push(await open('staff', '4.4.4.4'));
+    await expect(open('staff', '4.4.4.4')).rejects.toMatchObject({
       response: expect.objectContaining({ code: 'rate_limited' }),
     });
     for (const h of hs) h.disconnect();

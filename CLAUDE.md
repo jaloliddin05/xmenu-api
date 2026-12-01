@@ -34,7 +34,7 @@ Env: см. `.env.example` (полный; тест сверяет его со с�
 `/translation` → `503 platform_misconfigured`, `feature: translation`), `NEXT_PUBLIC_URL` + `REVALIDATE_SECRET` (QR),
 `CLIENT_REVALIDATE_URL` + `CLIENT_REVALIDATE_SECRET` (сайт доставки), `DELIVERY_URL_TEMPLATE` (адрес Mini App для кнопки бота),
 `PLATFORM_DOMAIN` (`xmenu.uz`; в dev `localhost`), `DOMAIN_VERIFY_SKIP` (только dev), `DOMAIN_VERIFY_DNS_SERVERS` (DNS проверки доменов, фейк в e2e), `STAFF_REFRESH_TTL_DAYS`,
-`STAFF_SESSION_ABSOLUTE_DAYS`, `STAFF_STEP_UP_SECRET` (step-up, в production ≥ 32 символа и не равен другим секретам), `WEB_PUSH_VAPID_PUBLIC_KEY` + `WEB_PUSH_VAPID_PRIVATE_KEY` + `WEB_PUSH_SUBJECT` (web push сотрудникам, `push/push.config.ts`; в production обязательны), `PUBLIC_POST_RATE_*`, `APPLICATION_RATE_*`, `TRANSLATION_IP_RATE_*` (лимиты по IP). Окончания строк LF (`.gitattributes`, `.editorconfig`).
+`STAFF_SESSION_ABSOLUTE_DAYS`, `STAFF_STEP_UP_SECRET` (step-up, в production ≥ 32 символа и не равен другим секретам), `WEB_PUSH_VAPID_PUBLIC_KEY` + `WEB_PUSH_VAPID_PRIVATE_KEY` + `WEB_PUSH_SUBJECT` (web push сотрудникам, `push/push.config.ts`; в production обязательны), `PUBLIC_POST_RATE_*`, `APPLICATION_RATE_*`, `TRANSLATION_IP_RATE_*` (лимиты по IP), `LIVE_PUBLIC_*` и `LIVE_GUEST_IP_LIMIT` (лимиты потоков), `DASHBOARD_MIN_VERSION`. Окончания строк LF (`.gitattributes`, `.editorconfig`).
 
 ## Схема Prisma
 Не правь `prisma/schema.prisma` руками: он собирается из `src/modules/*/models/*.prisma` командой
@@ -271,9 +271,19 @@ Payme вручную через ops-чат.
   Публичные ресурсы (`PUBLIC_RESOURCES`) ставят и сброс ISR.
 - События тонкие, без ПДн гостя: id, статус, версия. `customerId` и ключ сессии проверки — только поля маршрутизации, наружу не уходят.
 - Отзыв входа (`denySid` staff и гостя) закрывает потоки событием `live:ctl:revoke`, по таймеру поток ничего не проверяет.
-  Сброс кэшей тенанта и настроек заказа (`invalidate`) расходится по всем процессам.
+  Сброс кэшей тенанта и настроек заказа (`invalidate`) расходится по всем процессам. Удаление заведения
+  (`OrganizationService.delete`, после коммита) закрывает все его потоки `live:ctl:close` → `bye org_deleted`, входы не отзываются.
+- Разрыв подписчика Redis: ioredis переподписывается сам, но события разрыва этому процессу не дошли; на `ready` после
+  `reconnecting`/`close` (`RedisLiveTransport.listen` → `reconnected`) каждый открытый поток процесса получает `resync`.
+- Принятие приглашения сотрудника (публичный маршрут, интерсептор его не видит) публикует `org.changed ['staff']` само.
+- Публичные чтения, которые обновляют события (`/menu`, `/branches`, `/checkout-config`, `/tenant/config`,
+  `/delivery/area`), отдают `Cache-Control: public, no-cache` (`infra/http/cache-control.ts`, ETag → 304): с `max-age`
+  браузер после `content.changed` брал старое меню из своего кэша. Новый такой маршрут берёт ту же константу.
+- `DASHBOARD_MIN_VERSION` (`infra/http/dashboard-min-version.ts`, пусто = выключено): заголовок
+  `X-Dashboard-Min-Version` на всех ответах (middleware в `configureErrorHandling`, CORS его отдаёт) и `ready` потока staff
+  (`dashboardMinVersion`); дашборд старее обновляется сам.
 - Сервисы получают `LiveEventBus` через `@Optional()`: спеки со старыми конструкторами не меняются; без шины события не шлются.
-- Лимиты потоков на процесс (`LIVE_LIMITS`): 5 на сотрудника, 3 на гостя, 50 на IP; публичные потоки отдельно (`publicStreamLimits`: `LIVE_PUBLIC_IP_LIMIT` 1000 на IP из-за CGNAT и `LIVE_PUBLIC_MAX_STREAMS` 5000 на процесс). Раз в 5 минут строка `live streams …` в лог.
+- Лимиты потоков на процесс (`LIVE_LIMITS`): 5 на сотрудника, 3 на гостя, 50 потоков сотрудников на IP; гостевые потоки считают IP отдельно (`LIVE_GUEST_IP_LIMIT`, 1000, `guestStreamIpLimit`); публичные потоки отдельно (`publicStreamLimits`: `LIVE_PUBLIC_IP_LIMIT` 1000 на IP из-за CGNAT и `LIVE_PUBLIC_MAX_STREAMS` 5000 на процесс). Раз в 5 минут строка `live streams …` в лог.
 
 ## Интеграция с кассой (iiko)
 Контракт: `docs/API.md`, «Интеграция с кассой (iiko)» и «Передача заказа в iiko»; спецификация `../docs/IIKO.md`.
@@ -347,7 +357,9 @@ Payme вручную через ops-чат.
   `PosOrderStatusService.apply` для вебхука (`DeliveryOrderUpdate/Error` в `PosWebhookService`, пишет
   `pos_order.pos_event_at`) и для проверки после тишины: задание `silence` (`PosOrderStatusService.silence`) ставится при
   `sent`, через 15 минут без событий один `deliveries/by_id`, без нового ещё один через час и всё; статус, которого не
-  было в вебхуках, = тревога `statuses_late` и следующая проверка через 15 минут. Событие после постановки откладывает
+  было в вебхуках, = тревога `statuses_late` и следующая проверка через 15 минут. Вторая проверка без нового публикует
+  `order.attention { code: pos_silent }`; доска (`attention`) показывает `pos_silent` у переданного заказа в `accepted`/`preparing`,
+  если с последнего события iiko (или с передачи) прошло 75 минут (`pos/domain/pos-silence.ts`, без колонки в БД). Событие после постановки откладывает
   задание при срабатывании (id задания из момента отсчёта, дубли склеиваются); при старте `rescheduleAll` ставит его
   заново всем переданным незавершённым заказам и снимает старые расписания `pos-poll-*`. Последний статус iiko
   меняется условным `updateMany` (одно событие учитывается один раз). Исполнитель `pos` в автомате заказа.

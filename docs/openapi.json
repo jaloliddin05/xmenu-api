@@ -6038,7 +6038,7 @@
           "200": {
             "headers": {
               "Cache-Control": {
-                "description": "public, max-age=300"
+                "description": "public, no-cache"
               },
               "Vary": {
                 "description": "X-Tenant-Id"
@@ -13447,7 +13447,8 @@
                 "long_on_the_way",
                 "at_door",
                 "courier_returned",
-                "pos_needs_action"
+                "pos_needs_action",
+                "pos_silent"
               ]
             }
           },

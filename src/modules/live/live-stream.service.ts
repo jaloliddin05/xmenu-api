@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AppException } from 'src/infra/errors/app-exception';
+import { dashboardMinVersion } from 'src/infra/http/dashboard-min-version';
 import { errorMessage } from 'src/infra/helper/error-text';
 import { LiveEventBus } from './live-event-bus';
 import {
@@ -21,7 +22,7 @@ export const LIVE_LIMITS = {
   user: 5,
   /** guest of a venue */
   guest: 3,
-  /** any stream from one IP (a venue with several tablets behind one address included) */
+  /** staff streams from one IP (a venue with several tablets behind one address included) */
   ip: 50,
 } as const;
 
@@ -32,15 +33,26 @@ export const LIVE_LIMITS = {
  */
 export const DEFAULT_PUBLIC_LIMITS = { ip: 1000, total: 5000 } as const;
 
+const positive = (raw: string | undefined, def: number) => {
+  const n = Number(raw);
+  return raw && Number.isInteger(n) && n > 0 ? n : def;
+};
+
 export function publicStreamLimits(env: NodeJS.ProcessEnv = process.env) {
-  const positive = (raw: string | undefined, def: number) => {
-    const n = Number(raw);
-    return raw && Number.isInteger(n) && n > 0 ? n : def;
-  };
   return {
     ip: positive(env.LIVE_PUBLIC_IP_LIMIT, DEFAULT_PUBLIC_LIMITS.ip),
     total: positive(env.LIVE_PUBLIC_MAX_STREAMS, DEFAULT_PUBLIC_LIMITS.total),
   };
+}
+
+/**
+ * Guest order pages count their IP apart from staff: behind one mobile operator address (CGNAT) many guests follow
+ * their orders at once, and they must not take the places of a venue's tablets. LIVE_GUEST_IP_LIMIT (per process).
+ */
+export const DEFAULT_GUEST_IP_LIMIT = 1000;
+
+export function guestStreamIpLimit(env: NodeJS.ProcessEnv = process.env) {
+  return positive(env.LIVE_GUEST_IP_LIMIT, DEFAULT_GUEST_IP_LIMIT);
 }
 
 /** setTimeout cannot wait longer than this; a longer token is closed at this point and reconnects. */
@@ -83,11 +95,18 @@ export class LiveStreamService {
 
   async serve(req: Request, res: Response, o: StreamOptions): Promise<void> {
     const pub = o.audience === 'public' ? publicStreamLimits() : undefined;
+    // Public and guest streams count their IP apart from staff (and from each other)
+    const ipKey = (v: string) =>
+      pub
+        ? { key: `pubip:${v}`, max: pub.ip }
+        : o.audience === 'guest'
+          ? { key: `guestip:${v}`, max: guestStreamIpLimit() }
+          : { key: `ip:${v}`, max: LIVE_LIMITS.ip };
     const keys = Object.entries(o.limits)
       .filter(([, v]) => v)
       .map(([k, v]) =>
-        pub && k === 'ip'
-          ? { key: `pubip:${v}`, max: pub.ip }
+        k === 'ip'
+          ? ipKey(v)
           : {
               key: `${k}:${v}`,
               max: LIVE_LIMITS[k as keyof typeof LIVE_LIMITS],
@@ -149,6 +168,13 @@ export class LiveStreamService {
       cleanups.push(
         this.bus.onRevoke(o.revoke.kind, o.revoke.sid, () => close('revoked')),
       );
+    cleanups.push(this.bus.onOrgClosed(o.orgId, () => close('org_deleted')));
+    // The fan-out of this process was cut (Redis restart): events of the gap never arrived, the client refetches
+    cleanups.push(
+      this.bus.onReconnect(() => {
+        if (!replaying) write(sseFrame({ event: 'resync', data: {} }));
+      }),
+    );
     const beat = setInterval(() => write(sseComment('hb')), LIVE_HEARTBEAT_MS);
     cleanups.push(() => clearInterval(beat));
     if (o.expiresAt) {
@@ -196,7 +222,11 @@ export class LiveStreamService {
       const readyId =
         lastSent && compareStreamIds(lastSent, latest) > 0 ? lastSent : latest;
       write(
-        sseFrame({ id: readyId, event: resync ? 'resync' : 'ready', data: {} }),
+        sseFrame({
+          id: readyId,
+          event: resync ? 'resync' : 'ready',
+          data: readyData(o.audience),
+        }),
       );
       lastSent = readyId;
       replaying = false;
@@ -208,4 +238,14 @@ export class LiveStreamService {
       close();
     }
   }
+}
+
+/**
+ * `ready`/`resync` data: the staff stream tells the dashboard the oldest build that still works with this API
+ * (DASHBOARD_MIN_VERSION), other streams get an empty object.
+ */
+function readyData(audience: LiveAudience): Record<string, unknown> {
+  if (audience !== 'staff') return {};
+  const version = dashboardMinVersion();
+  return version ? { dashboardMinVersion: version } : {};
 }

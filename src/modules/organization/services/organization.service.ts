@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { organization as Organization, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../_prisma/prisma.service';
@@ -20,6 +20,7 @@ import { parseTenantId } from 'src/modules/tenant/tenant-key';
 import { AppException } from 'src/infra/errors/app-exception';
 import { ACTIVE_STATUSES } from 'src/modules/order/domain/order-state-machine';
 import { PosSyncQueue } from 'src/modules/pos/services/pos-sync.queue';
+import { LiveEventBus } from 'src/modules/live/live-event-bus';
 
 /** The user who signs the venue up and becomes its owner. */
 export interface StaffOwner {
@@ -41,6 +42,7 @@ export class OrganizationService {
     private readonly tenants: TenantService,
     private readonly botProfile: TelegramBotProfileService,
     private readonly posSync: PosSyncQueue,
+    @Optional() private readonly live?: LiveEventBus,
   ) {}
 
   /** Creates the venue with its owner row in organization_member (role owner, active). */
@@ -330,6 +332,9 @@ export class OrganizationService {
       return tx.organization.delete({ where: { id } });
     });
     this.tenants.invalidate(id);
+    // Open streams of the venue (its staff on other devices, guests, storefronts) end with `bye org_deleted`;
+    // logins are not ended: the members' tokens simply have no venue any more
+    await this.live?.closeOrg(id);
     if (integration) await this.posSync.unschedule(integration.id);
     return deleted;
   }

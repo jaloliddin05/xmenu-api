@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { tashkentDay } from 'src/modules/sms/sms-budget.service';
+import { posSilent } from 'src/modules/pos/domain/pos-silence';
 import { FINAL_STATUSES, type OrderStatusName } from './order-state-machine';
 
 /**
@@ -21,6 +22,8 @@ export const ATTENTION_CODES = [
   'courier_returned',
   /** The transfer to iiko is stuck: not sent, or a street to pick */
   'pos_needs_action',
+  /** Sent to iiko, accepted or preparing, and iiko sent nothing through both silence checks: mark by hand */
+  'pos_silent',
 ] as const;
 export type AttentionCode = (typeof ATTENTION_CODES)[number];
 
@@ -46,6 +49,8 @@ export interface BoardOrderFacts {
   ready_at: Date | null;
   picked_up_at: Date | null;
   pos_state: string | null;
+  /** The last iiko event about the order, or when it was sent there (null: not sent) */
+  pos_heard_at: Date | null;
 }
 
 const MINUTE = 60_000;
@@ -124,6 +129,12 @@ export function attention(
   const out: AttentionCode[] = [];
   if (order.pos_state === 'failed' || order.pos_state === 'needs_street')
     out.push('pos_needs_action');
+  if (
+    order.pos_state === 'sent' &&
+    (order.status === 'accepted' || order.status === 'preparing') &&
+    posSilent(order.pos_heard_at, now)
+  )
+    out.push('pos_silent');
   if (order.fulfillment !== 'delivery' || thresholds.posCouriers) return out;
 
   const minutesSince = (d: Date | null) =>
