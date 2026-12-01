@@ -263,7 +263,7 @@ Payme вручную через ops-чат.
 - Экраны не опрашивают API: всё, что меняет данные, публикует событие **после коммита**. Заказ: `dispatchEffects`
   (`order.created`/`order.changed`); мимо него — явно (`CourierAssignmentService`, `PosOrderProcessor` через
   `LiveOrderNotifier`, `DeliveryTimerProcessor` `order.attention`, `CourierShiftService`, `BranchChatBindingService`,
-  `TelegramVerificationService`, `RevalidateProcessor` `content.changed`). Новый путь записи вне этих мест публикует сам.
+  `TelegramVerificationService`, `RevalidateProcessor` `content.changed`, привязка курьера по приглашению в `CourierBotService` `courier.changed`, `RestaurantNotifierService.migrateChat` `org.changed ['branches']`, `RefundProcessor` и `PrismaPaymeStore.cancelTx` через `LiveOrderNotifier`, стоп-лист и алерты iiko `org.changed ['pos']` в `PosSyncQueue` и `PosAlertService`). Новый путь записи вне этих мест публикует сам.
 - Мутации сотрудников публикует `LiveMutationInterceptor` (глобальный, `main.ts`): ресурс по первому сегменту пути
   (`live/live-resources.ts`); новый мутирующий маршрут без строки там роняет `live-mutation.interceptor.spec.ts`.
   Публичные ресурсы (`PUBLIC_RESOURCES`) ставят и сброс ISR.
@@ -271,7 +271,7 @@ Payme вручную через ops-чат.
 - Отзыв входа (`denySid` staff и гостя) закрывает потоки событием `live:ctl:revoke`, по таймеру поток ничего не проверяет.
   Сброс кэшей тенанта и настроек заказа (`invalidate`) расходится по всем процессам.
 - Сервисы получают `LiveEventBus` через `@Optional()`: спеки со старыми конструкторами не меняются; без шины события не шлются.
-- Лимиты потоков на процесс (`LIVE_LIMITS`): 5 на сотрудника, 3 на гостя, 50 на IP. Раз в 5 минут строка `live streams …` в лог.
+- Лимиты потоков на процесс (`LIVE_LIMITS`): 5 на сотрудника, 3 на гостя, 50 на IP; публичные потоки отдельно (`publicStreamLimits`: `LIVE_PUBLIC_IP_LIMIT` 1000 на IP из-за CGNAT и `LIVE_PUBLIC_MAX_STREAMS` 5000 на процесс). Раз в 5 минут строка `live streams …` в лог.
 
 ## Интеграция с кассой (iiko)
 Контракт: `docs/API.md`, «Интеграция с кассой (iiko)» и «Передача заказа в iiko»; спецификация `../docs/IIKO.md`.

@@ -25,6 +25,24 @@ export const LIVE_LIMITS = {
   ip: 50,
 } as const;
 
+/**
+ * Public streams (open storefronts and QR menus) have their own ceilings: guests of one mobile operator share
+ * an address (CGNAT), and a venue-wide event must not be able to exhaust the process.
+ * LIVE_PUBLIC_IP_LIMIT, LIVE_PUBLIC_MAX_STREAMS (per process).
+ */
+export const DEFAULT_PUBLIC_LIMITS = { ip: 1000, total: 5000 } as const;
+
+export function publicStreamLimits(env: NodeJS.ProcessEnv = process.env) {
+  const positive = (raw: string | undefined, def: number) => {
+    const n = Number(raw);
+    return raw && Number.isInteger(n) && n > 0 ? n : def;
+  };
+  return {
+    ip: positive(env.LIVE_PUBLIC_IP_LIMIT, DEFAULT_PUBLIC_LIMITS.ip),
+    total: positive(env.LIVE_PUBLIC_MAX_STREAMS, DEFAULT_PUBLIC_LIMITS.total),
+  };
+}
+
 /** setTimeout cannot wait longer than this; a longer token is closed at this point and reconnects. */
 const MAX_TIMER_MS = 2_147_483_647;
 
@@ -64,13 +82,21 @@ export class LiveStreamService {
   constructor(private readonly bus: LiveEventBus) {}
 
   async serve(req: Request, res: Response, o: StreamOptions): Promise<void> {
+    const pub = o.audience === 'public' ? publicStreamLimits() : undefined;
     const keys = Object.entries(o.limits)
       .filter(([, v]) => v)
-      .map(([k, v]) => ({
-        key: `${k}:${v}`,
-        max: LIVE_LIMITS[k as keyof typeof LIVE_LIMITS],
-      }));
-    if (keys.some(({ key, max }) => (this.open.get(key) ?? 0) >= max))
+      .map(([k, v]) =>
+        pub && k === 'ip'
+          ? { key: `pubip:${v}`, max: pub.ip }
+          : {
+              key: `${k}:${v}`,
+              max: LIVE_LIMITS[k as keyof typeof LIVE_LIMITS],
+            },
+      );
+    if (
+      keys.some(({ key, max }) => (this.open.get(key) ?? 0) >= max) ||
+      (pub && this.gauges.public >= pub.total)
+    )
       throw new AppException('rate_limited', {
         message: 'Too many open event streams.',
         retryAfter: 30,

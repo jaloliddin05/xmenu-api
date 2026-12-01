@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { OrderStatus } from '@prisma/client';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
+import { LiveEventBus } from 'src/modules/live/live-event-bus';
 import { TelegramApiService } from '../services/telegram-api.service';
 import type { DeliveryTimerKind } from '../domain/delivery-timers';
 import {
@@ -52,6 +53,7 @@ export class RestaurantNotifierService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly telegram: TelegramApiService,
+    @Optional() private readonly live?: LiveEventBus,
   ) {}
 
   /**
@@ -146,10 +148,18 @@ export class RestaurantNotifierService {
    */
   async migrateChat(oldChatId: string, newChatId: string): Promise<void> {
     if (!oldChatId || !newChatId || oldChatId === newChatId) return;
+    const bound = await this.prisma.branch.findMany({
+      where: { telegram_chat_id: oldChatId },
+      select: { organization_id: true },
+    });
     const branches = await this.prisma.branch.updateMany({
       where: { telegram_chat_id: oldChatId },
       data: { telegram_chat_id: newChatId },
     });
+    // The branch list shows whether the chat is bound (docs/API.md, "События (SSE)")
+    if (branches.count > 0)
+      for (const orgId of new Set(bound.map((b) => b.organization_id)))
+        await this.live?.orgChanged(orgId, ['branches']);
     const orders = await this.prisma.customer_order.findMany({
       where: {
         tg_chat_id: oldChatId,

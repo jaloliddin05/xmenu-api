@@ -5,7 +5,9 @@ const NEW = '-1001234567890';
 
 /** A branch chat that became a supergroup: Telegram answers sends to the old id with the new one. */
 function setup() {
-  const branches = [{ id: 'b1', telegram_chat_id: OLD }];
+  const branches = [
+    { id: 'b1', organization_id: 'org-1', telegram_chat_id: OLD },
+  ];
   const orders = [
     {
       id: 'o1',
@@ -37,6 +39,9 @@ function setup() {
     organization_order_settings: { findUnique: jest.fn(async () => null) },
     pos_integration: { findUnique: jest.fn(async () => null) },
     branch: {
+      findMany: jest.fn(async ({ where }: any) =>
+        branches.filter((b) => b.telegram_chat_id === where.telegram_chat_id),
+      ),
       updateMany: jest.fn(async ({ where, data }: any) => {
         const hit = branches.filter(
           (b) => b.telegram_chat_id === where.telegram_chat_id,
@@ -94,8 +99,13 @@ function setup() {
         : { message_id: nextId++, chat: { id: Number(chatId) } },
     ),
   };
-  const service = new RestaurantNotifierService(prisma as any, telegram as any);
-  return { service, prisma, telegram, branches, orders };
+  const live = { orgChanged: jest.fn(async (..._a: unknown[]) => undefined) };
+  const service = new RestaurantNotifierService(
+    prisma as any,
+    telegram as any,
+    live as any,
+  );
+  return { service, prisma, telegram, branches, orders, live };
 }
 
 describe('RestaurantNotifierService and a group that became a supergroup', () => {
@@ -128,5 +138,7 @@ describe('RestaurantNotifierService and a group that became a supergroup', () =>
 
     expect(s.branches[0].telegram_chat_id).toBe(NEW);
     expect(s.telegram.sendMessage).toHaveBeenCalledTimes(1);
+    // the dashboard hears about the moved binding once, not on the empty second call
+    expect(s.live.orgChanged.mock.calls).toEqual([['org-1', ['branches']]]);
   });
 });

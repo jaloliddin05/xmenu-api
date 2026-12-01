@@ -41,6 +41,10 @@ describe('courier invitation', () => {
     const again = await s.say('9002', `/start c_${token}`);
     expect(again.replies).toEqual([t.inviteInvalid]);
     expect(s.db.courier.get(c.id).telegram_user_id).toBe('9001');
+    // only the successful link reaches the open dashboard
+    expect(s.live.publish.mock.calls).toEqual([
+      [s.venue.org.id, { type: 'courier.changed', data: {}, to: ['staff'] }],
+    ]);
   });
 
   it('refuses an expired link, a revoked one, a disabled courier and another venue bot', async () => {

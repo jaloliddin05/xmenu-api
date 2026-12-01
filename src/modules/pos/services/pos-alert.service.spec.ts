@@ -9,6 +9,7 @@ describe('PosAlertService', () => {
   let redis: FakeRedis;
   let api: { lastTokenIssuedAt: number };
   let service: PosAlertService;
+  let live: { orgChanged: jest.Mock };
 
   const matches = (row: any, where: any): boolean =>
     Object.entries(where).every(([key, cond]: [string, any]) => {
@@ -27,6 +28,10 @@ describe('PosAlertService', () => {
     };
     prisma = {
       pos_integration: {
+        findUnique: jest.fn(async ({ where }: any) => rows[where.id] ?? null),
+        findMany: jest.fn(async ({ where }: any) =>
+          Object.values(rows).filter((r) => matches(r, where)),
+        ),
         updateMany: jest.fn(async ({ where, data }: any) => {
           const hit = Object.values(rows).filter((r) => matches(r, where));
           hit.forEach((r) => Object.assign(r, data));
@@ -42,12 +47,14 @@ describe('PosAlertService', () => {
     redis = new FakeRedis();
     // No token issued by this process yet
     api = { lastTokenIssuedAt: 0 };
+    live = { orgChanged: jest.fn(async () => undefined) };
     service = new PosAlertService(
       prisma,
       restaurant as any,
       ops as any,
       redis as any,
       api as any,
+      live as any,
     );
   });
 
@@ -94,6 +101,38 @@ describe('PosAlertService', () => {
     await service.needsReconnect(rows.a);
     expect(ops.alert).toHaveBeenCalledTimes(3);
     expect(restaurant.alertPosReconnect).toHaveBeenCalledTimes(3);
+  });
+
+  it('every change of the status or the banner reaches the iiko screen, an unchanged one does not', async () => {
+    await service.raise(rows.a, 'menu_import_failed');
+    await service.raise(rows.a, 'menu_import_failed');
+    expect(live.orgChanged.mock.calls).toEqual([['org-a', ['pos']]]);
+
+    live.orgChanged.mockClear();
+    await service.needsReconnect(rows.b);
+    // the status change and the new banner: both are published
+    expect(live.orgChanged.mock.calls.map((c) => c[0])).toEqual([
+      'org-b',
+      'org-b',
+    ]);
+
+    live.orgChanged.mockClear();
+    await service.clear('b', 'menu_import_failed'); // not the banner it has
+    expect(live.orgChanged).not.toHaveBeenCalled();
+    await service.clear('b', 'key_revoked');
+    expect(live.orgChanged.mock.calls).toEqual([['org-b', ['pos']]]);
+  });
+
+  it('keys of two venues rejected: the venues that went back to active are published', async () => {
+    rows.a.status = 'needs_reconnect';
+    rows.b.status = 'needs_reconnect';
+    await service.keyRejected('a');
+    expect(live.orgChanged).not.toHaveBeenCalled();
+    expect(await service.keyRejected('b')).toBe(true);
+    expect(live.orgChanged.mock.calls.map((c) => c[0]).sort()).toEqual([
+      'org-a',
+      'org-b',
+    ]);
   });
 
   it('an ops chat that fails does not stop the owner alert', async () => {

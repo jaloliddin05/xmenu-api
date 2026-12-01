@@ -140,7 +140,18 @@ export class PosSyncQueue implements OnModuleInit, OnModuleDestroy {
     integrationId: string,
     { nightly = false }: { nightly?: boolean } = {},
   ): Promise<void> {
-    if (name === 'stop-list') return this.stopList.refresh(integrationId);
+    if (name === 'stop-list') {
+      try {
+        return await this.stopList.refresh(integrationId);
+      } finally {
+        // The iiko screen shows the time of the stop list; the guests get content.changed from the menu revalidation
+        const row = await this.prisma.pos_integration.findUnique({
+          where: { id: integrationId },
+          select: { organization_id: true },
+        });
+        if (row) await this.live?.orgChanged(row.organization_id, ['pos']);
+      }
+    }
     const row = await this.prisma.pos_integration.findUnique({
       where: { id: integrationId },
     });

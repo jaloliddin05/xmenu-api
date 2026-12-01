@@ -3,7 +3,12 @@ import type { Request, Response } from 'express';
 import { LiveEventBus } from './live-event-bus';
 import { LiveEventsController } from './live-events.controller';
 import { LIVE_HEARTBEAT_MS } from './live-events';
-import { LiveStreamService } from './live-stream.service';
+import {
+  DEFAULT_PUBLIC_LIMITS,
+  LIVE_LIMITS,
+  LiveStreamService,
+  publicStreamLimits,
+} from './live-stream.service';
 import { FakeLiveTransport } from './live-transport.fake';
 import { parseSse } from './live-stream.fake';
 
@@ -143,6 +148,78 @@ describe('LiveStreamService', () => {
     h.disconnect();
     expect(streams.gauges.guest).toBe(0);
     expect(h.ended()).toBe(true);
+  });
+});
+
+describe('limits of public streams', () => {
+  let bus: LiveEventBus;
+  let streams: LiveStreamService;
+  const saved = { ...process.env };
+
+  beforeEach(async () => {
+    bus = new LiveEventBus(new FakeLiveTransport());
+    await bus.onModuleInit();
+    streams = new LiveStreamService(bus);
+  });
+  afterEach(() => {
+    process.env = { ...saved };
+  });
+
+  const open = (audience: 'public' | 'staff', ip: string) => {
+    const h = fakeHttp();
+    return streams
+      .serve(h.req, h.res, { audience, orgId: ORG, limits: { ip } })
+      .then(() => h);
+  };
+
+  it('defaults: 1000 per IP and 5000 per process, from env otherwise', () => {
+    expect(publicStreamLimits({})).toEqual(DEFAULT_PUBLIC_LIMITS);
+    expect(
+      publicStreamLimits({
+        LIVE_PUBLIC_IP_LIMIT: '7',
+        LIVE_PUBLIC_MAX_STREAMS: '9',
+      } as never),
+    ).toEqual({ ip: 7, total: 9 });
+    expect(publicStreamLimits({ LIVE_PUBLIC_IP_LIMIT: 'x' } as never).ip).toBe(
+      1000,
+    );
+  });
+
+  it('a public IP is allowed far beyond the 50 of staff and guests, up to its own limit', async () => {
+    process.env.LIVE_PUBLIC_IP_LIMIT = String(LIVE_LIMITS.ip + 5);
+    const hs: Awaited<ReturnType<typeof open>>[] = [];
+    for (let i = 0; i < LIVE_LIMITS.ip + 5; i++)
+      hs.push(await open('public', '1.1.1.1'));
+    await expect(open('public', '1.1.1.1')).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'rate_limited' }),
+    });
+    // another address is not affected
+    expect((await open('public', '2.2.2.2')).ended()).toBe(false);
+    for (const h of hs) h.disconnect();
+  });
+
+  it('staff keep 50 per IP, and public streams of the same IP do not count against it', async () => {
+    const hs: Awaited<ReturnType<typeof open>>[] = [];
+    for (let i = 0; i < 10; i++) hs.push(await open('public', '3.3.3.3'));
+    for (let i = 0; i < LIVE_LIMITS.ip; i++)
+      hs.push(await open('staff', '3.3.3.3'));
+    await expect(open('staff', '3.3.3.3')).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'rate_limited' }),
+    });
+    for (const h of hs) h.disconnect();
+  });
+
+  it('the process ceiling stops public streams only, and a closed stream frees its place', async () => {
+    process.env.LIVE_PUBLIC_MAX_STREAMS = '3';
+    const hs: Awaited<ReturnType<typeof open>>[] = [];
+    for (let i = 0; i < 3; i++) hs.push(await open('public', `10.0.0.${i}`));
+    await expect(open('public', '10.0.0.9')).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'rate_limited' }),
+    });
+    expect((await open('staff', '10.0.0.9')).ended()).toBe(false);
+    hs[0].disconnect();
+    expect((await open('public', '10.0.0.9')).ended()).toBe(false);
+    expect(streams.gauges.public).toBe(3);
   });
 });
 

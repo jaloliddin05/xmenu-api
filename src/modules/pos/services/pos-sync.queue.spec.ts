@@ -112,6 +112,26 @@ describe('PosSyncQueue schedulers', () => {
     );
   });
 
+  it('a stop list job tells the iiko screen when it is done, also when it failed', async () => {
+    const { sync } = setup();
+    const live = { orgChanged: jest.fn(async () => undefined) };
+    const refresh = jest.fn(async () => undefined);
+    (sync as any).live = live;
+    (sync as any).stopList = { refresh };
+    (sync as any).prisma = {
+      pos_integration: {
+        findUnique: jest.fn(async () => ({ organization_id: 'org' })),
+      },
+    };
+    await sync.run('stop-list', 'int-1');
+    expect(live.orgChanged).toHaveBeenCalledWith('org', ['pos']);
+
+    live.orgChanged.mockClear();
+    refresh.mockRejectedValueOnce(new Error('iiko down'));
+    await expect(sync.run('stop-list', 'int-1')).rejects.toThrow('iiko down');
+    expect(live.orgChanged).toHaveBeenCalledWith('org', ['pos']);
+  });
+
   it('only the nightly import may skip an unchanged menu; the button and a price refusal import in full', async () => {
     const { sync } = setup();
     const row = { id: 'int-1', organization_id: 'org', status: 'active' };

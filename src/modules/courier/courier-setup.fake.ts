@@ -89,6 +89,7 @@ export async function setup() {
     shifts,
     cards as any,
   );
+  const live = { publish: jest.fn(async (..._a: unknown[]) => undefined) };
   const courierBot = new CourierBotService(
     db as any,
     telegram as any,
@@ -96,6 +97,7 @@ export async function setup() {
     shifts,
     cards as any,
     settings as any,
+    live as any,
   );
 
   let tgId = 5000;
@@ -158,6 +160,7 @@ export async function setup() {
     assignments,
     couriers,
     courierBot,
+    live,
     onShift,
     press,
     say,

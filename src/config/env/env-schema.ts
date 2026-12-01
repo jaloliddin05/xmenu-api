@@ -129,6 +129,9 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   // Per guest in one venue: order-limits.ts
   int('ORDER_ACTIVE_LIMIT_PER_CUSTOMER'),
   int('ORDER_HOURLY_LIMIT_PER_CUSTOMER'),
+  // Public event streams per process: modules/live/live-stream.service.ts
+  int('LIVE_PUBLIC_IP_LIMIT'),
+  int('LIVE_PUBLIC_MAX_STREAMS'),
   // Retention of personal data (modules/privacy/retention-cutoffs.ts)
   int('ORDER_PII_RETENTION_DAYS'),
   int('PAYMENT_FAILED_TTL_HOURS'),
