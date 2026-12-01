@@ -220,7 +220,9 @@ Payme вручную через ops-чат.
 - Доска оператора `GET /order/board` (`OrderBoardService`, чистая логика `order/domain/order-board.ts`): только живые
   заказы, облегчённо, без имени и телефона гостя, комментария и журнала (детали в `GET /order/:id`). Признаки внимания
   (`attention`), срок автоотмены (`acceptDeadlineAt`) и вход в статус считает сервер, фронты их сами не выводят; новое
-  поле доски не несёт ПДн гостя. Контракт: `docs/API.md`, «Доска заказов».
+  поле доски не несёт ПДн гостя. Контракт: `docs/API.md`, «Доска заказов». Завершённые за сутки: `GET
+  /order?finished=today` и `today.finishedCount`, каждый финальный статус по своему моменту (`finishedSinceWhere`,
+  `finishedAt` в `order-board.ts`; у `returned_to_restaurant` колонки нет, момент из журнала).
 - Действия оператора принимают `expectedStatus` (`OrderStaffService.act` → `perform`): заказ в другом статусе и
   проигравший гонку получают `409 order_status_conflict`; без поля повтор отвечает 200. Самовывоз `ready` из `accepted`
   проходит `preparing` в одной транзакции (`OrderTransitionService.transitionChain`, эффекты шагов склеивает
