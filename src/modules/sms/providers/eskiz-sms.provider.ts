@@ -1,12 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import axios from 'axios';
-import { SmsProvider } from './sms-provider.interface';
+import { SmsTransport } from './sms-provider.interface';
 
 const BASE = 'https://notify.eskiz.uz/api';
 const TIMEOUT_MS = 5000;
 
 @Injectable()
-export class EskizSmsProvider implements SmsProvider {
+export class EskizSmsProvider implements SmsTransport {
+  readonly name = 'eskiz';
   private readonly logger = new Logger('EskizSms');
   private token: string | null = null;
 

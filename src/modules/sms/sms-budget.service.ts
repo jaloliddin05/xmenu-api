@@ -2,9 +2,19 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import type Redis from 'ioredis';
 import { REDIS } from 'src/infra/redis/redis.module';
 import { AppException } from 'src/infra/errors/app-exception';
-import { errorMessage } from 'src/infra/helper/error-text';
+import { randomUUID } from 'crypto';
+import { errorMessage, maskPhones } from 'src/infra/helper/error-text';
 import { Env } from 'src/config/env/env-issues';
 import { OpsNotifierService } from 'src/modules/order/notifications/ops-notifier.service';
+import type {
+  SmsProvider,
+  SmsSendOptions,
+  SmsSendResult,
+  SmsTransport,
+} from './providers/sms-provider.interface';
+import type { SmsMessageLog, SmsMessageRef } from './sms-message.store';
+import type { SmsAlertService } from './sms-alert.service';
+import { SmsProviderError } from './sms-provider-error';
 
 // Asia/Tashkent is UTC+5 all year (no daylight saving)
 const TASHKENT_OFFSET_SECONDS = 5 * 3600;
@@ -149,21 +159,90 @@ export class SmsBudgetService {
   }
 }
 
-/** Wraps the chosen provider: every SMS goes through the daily ceilings first. */
-export class BudgetedSmsProvider {
+/** Wraps the chosen provider: every SMS goes through the daily ceilings first, then gets a delivery record. */
+export class BudgetedSmsProvider implements SmsProvider {
+  private readonly logger = new Logger('Sms');
+
   constructor(
-    private readonly provider: {
-      send(phone: string, text: string): Promise<void>;
-    },
+    private readonly provider: SmsTransport,
     private readonly budget: SmsBudgetService,
+    private readonly log?: SmsMessageLog,
+    private readonly alerts?: SmsAlertService,
   ) {}
 
   async send(
     phone: string,
     text: string,
-    opts?: { tenantId?: string },
-  ): Promise<void> {
-    await this.budget.consume(opts?.tenantId);
-    await this.provider.send(phone, text);
+    opts: SmsSendOptions,
+  ): Promise<SmsSendResult> {
+    await this.budget.consume(opts.tenantId);
+    const ref = await this.start(opts);
+    try {
+      const result =
+        (await this.provider.send(phone, text, {
+          messageId: ref.id,
+          idempotencyKey: ref.idempotencyKey,
+        })) || {};
+      if (ref.recorded)
+        await this.log!.accepted(ref.id, result).catch((e: unknown) =>
+          this.logger.warn(
+            `SMS ${ref.id} sent, record not updated: ${errorMessage(e)}`,
+          ),
+        );
+      return { delayed: Boolean(result.delayed) };
+    } catch (err) {
+      const failure = err instanceof SmsProviderError ? err : null;
+      // Never the phone, the text or the key: the purpose and our id are enough to find it
+      this.logger.warn(
+        `SMS ${ref.id} (${opts.purpose}) not sent via ${this.provider.name}: ${
+          failure
+            ? `${failure.reason} status=${failure.status ?? 'none'} code=${failure.providerCode ?? 'none'}`
+            : maskPhones(errorMessage(err))
+        }`,
+      );
+      if (ref.recorded)
+        await this.log!.failed(
+          ref.id,
+          failure?.providerCode ?? failure?.reason ?? 'error',
+        ).catch((e: unknown) =>
+          this.logger.warn(
+            `SMS ${ref.id} record not updated: ${errorMessage(e)}`,
+          ),
+        );
+      // Not awaited: the guest waiting for the code must not wait for the ops chat or the balance call
+      if (failure && this.alerts)
+        void this.alerts
+          .providerFailed(failure, {
+            provider: this.provider.name,
+            purpose: opts.purpose,
+            template: opts.template,
+          })
+          .catch((e: unknown) =>
+            this.logger.warn(`SMS alert failed: ${errorMessage(e)}`),
+          );
+      throw err;
+    }
+  }
+
+  /** The delivery record; a database hiccup never stops the SMS itself (the row is then missing). */
+  private async start(
+    opts: SmsSendOptions,
+  ): Promise<SmsMessageRef & { recorded: boolean }> {
+    if (this.log)
+      try {
+        return {
+          ...(await this.log.start({
+            provider: this.provider.name,
+            purpose: opts.purpose,
+            organizationId: opts.tenantId,
+            idempotencyKey: opts.idempotencyKey,
+          })),
+          recorded: true,
+        };
+      } catch (e) {
+        this.logger.warn(`SMS record not created: ${errorMessage(e)}`);
+      }
+    const id = randomUUID();
+    return { id, idempotencyKey: opts.idempotencyKey ?? id, recorded: false };
   }
 }

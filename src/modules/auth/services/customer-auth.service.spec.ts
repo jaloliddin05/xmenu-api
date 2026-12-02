@@ -13,10 +13,13 @@ const CTX = { ip: '10.0.0.1', userAgent: 'jest' };
 
 describe('CustomerAuthService.requestOtp', () => {
   const PUBLISHED = { delivery_enabled: true, published_at: new Date() };
-  let otp: { request: jest.Mock };
+  let otp: { requestDelivery: jest.Mock };
 
+  let delayed = false;
   function service(otpLength: number, org: object | null = PUBLISHED) {
-    otp = { request: jest.fn(async () => 60) };
+    otp = {
+      requestDelivery: jest.fn(async () => ({ resendAfter: 60, delayed })),
+    };
     const events = { log: jest.fn(async () => undefined) };
     const prisma = { organization: { findUnique: jest.fn(async () => org) } };
     const none = null as any;
@@ -38,10 +41,33 @@ describe('CustomerAuthService.requestOtp', () => {
   it('tells the client how many digits to expect', async () => {
     await expect(
       service(6).requestOtp(TENANT, '+998901234567', CTX),
-    ).resolves.toEqual({ resendAfter: 60, codeLength: 6 });
+    ).resolves.toEqual({
+      resendAfter: 60,
+      codeLength: 6,
+      deliveryDelayed: false,
+    });
     await expect(
       service(4).requestOtp(TENANT, '+998901234567', CTX),
-    ).resolves.toEqual({ resendAfter: 60, codeLength: 4 });
+    ).resolves.toEqual({
+      resendAfter: 60,
+      codeLength: 4,
+      deliveryDelayed: false,
+    });
+  });
+
+  it('passes on that the SMS may come late (provider moderation)', async () => {
+    delayed = true;
+    try {
+      await expect(
+        service(6).requestOtp(TENANT, '+998901234567', CTX),
+      ).resolves.toEqual({
+        resendAfter: 60,
+        codeLength: 6,
+        deliveryDelayed: true,
+      });
+    } finally {
+      delayed = false;
+    }
   });
 
   it('rejects a malformed phone before sending anything', async () => {
@@ -69,7 +95,7 @@ describe('CustomerAuthService.requestOtp', () => {
       .catch((e) => e);
     expect(err.code).toBe(code);
     expect(err.getStatus()).toBe(422);
-    expect(otp.request).not.toHaveBeenCalled();
+    expect(otp.requestDelivery).not.toHaveBeenCalled();
   });
 });
 

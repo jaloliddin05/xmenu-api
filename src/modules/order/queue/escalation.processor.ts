@@ -12,6 +12,7 @@ import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import { SMS_PROVIDER } from 'src/modules/sms/providers/sms-provider.interface';
 import type { SmsProvider } from 'src/modules/sms/providers/sms-provider.interface';
 import { AppException } from 'src/infra/errors/app-exception';
+import { SmsProviderError } from 'src/modules/sms/sms-provider-error';
 import { OpsNotifierService } from '../notifications/ops-notifier.service';
 import { RestaurantNotifierService } from '../notifications/restaurant-notifier.service';
 import {
@@ -19,6 +20,11 @@ import {
   OrderTransitionService,
 } from '../services/order-transition.service';
 import { ESCALATION_QUEUE, ESCALATION_STEPS } from './order-queue.service';
+
+/** SMS to the branch phone when nobody accepted the order (GSM-7 only, one part: docs/SMS-TEMPLATES.md, 5). */
+export function branchEscalationSms(number: number | string): string {
+  return `Xmenu: buyurtma #${number} tasdiqlanishini kutmoqda! Telegram guruhini oching.`;
+}
 
 /**
  * Eskalatsiya va to'lov muddati ishchisi. Job'lar OrderQueueService tomonidan
@@ -110,17 +116,25 @@ export class EscalationProcessor implements OnModuleInit, OnModuleDestroy {
         const info = await this.restaurant.branchPhone(orderId);
         if (info?.phone) {
           try {
-            await this.sms.send(
-              info.phone,
-              `Xmenu: buyurtma №${info.number} tasdiqlanishini kutmoqda! Telegram guruhini oching.`,
-              { tenantId: order.organization_id },
-            );
+            await this.sms.send(info.phone, branchEscalationSms(info.number), {
+              tenantId: order.organization_id,
+              purpose: 'branch_escalation',
+              // A retried job sends with the same key: the provider does not send or charge it twice
+              idempotencyKey: `esc-sms:${orderId}`,
+              template: branchEscalationSms('{number}'),
+            });
           } catch (err) {
-            // Over the daily SMS ceiling: no retries, the ops chat already knows and gets the order
-            if (!(err instanceof AppException && err.code === 'sms_limit'))
-              throw err;
+            // Over the daily SMS ceiling, or a refusal a retry cannot fix (money, key, text): no retries, the ops
+            // chat gets the order. A provider outage throws, and the job is retried with the same key.
+            const why =
+              err instanceof AppException && err.code === 'sms_limit'
+                ? 'суточный лимит SMS'
+                : err instanceof SmsProviderError && !err.retryable
+                  ? 'SMS-провайдер отказал'
+                  : null;
+            if (!why) throw err;
             await this.ops.alert(
-              `Заказ №${order.number}: нет подтверждения, SMS филиалу не отправлено (суточный лимит SMS)`,
+              `Заказ №${order.number}: нет подтверждения, SMS филиалу не отправлено (${why})`,
             );
           }
         } else {

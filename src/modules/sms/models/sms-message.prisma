@@ -1,0 +1,33 @@
+// Delivery record of one SMS (docs/SMS-TEMPLATES.md): no phone and no text, only what the delivery reports and the
+// daily counters need. Deleted after 90 days by the retention job (docs/PRIVACY-FACTS.md).
+model sms_message {
+  id              String        @id @default(uuid())
+  // eskiz | smsxabarnoma | telegram | console
+  provider        String
+  // The provider's id of the message (smsxabarnoma: the delivery report names it)
+  provider_id     String?       @unique
+  // Stable key of one logical message: a retried job finds its row and sends with the same key
+  idempotency_key String        @unique
+  purpose         sms_purpose
+  // The venue the SMS was sent for (guest codes, branch escalation); null for the platform's own
+  organization_id String?
+  organization    organization? @relation(fields: [organization_id], references: [id], onDelete: SetNull)
+  // SENDING until the provider answers, then its status (PENDING_REVIEW, QUEUED, SENT, DELIVERED, UNDELIVERED, FAILED)
+  status          String
+  parts           Int?
+  // In the provider's currency (sums)
+  cost            Decimal?      @db.Decimal(12, 2)
+  // Our failure reason (SmsFailureReason) or the provider's code
+  error_code      String?
+  created_at      DateTime      @default(now())
+  updated_at      DateTime      @updatedAt
+
+  @@index([created_at])
+}
+
+enum sms_purpose {
+  guest_otp
+  staff_otp
+  staff_notice
+  branch_escalation
+}

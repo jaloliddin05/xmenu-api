@@ -154,17 +154,17 @@ describe('SmsBudgetService', () => {
     const sent: string[] = [];
     const provider = new BudgetedSmsProvider(
       {
+        name: 'console',
         send: async (phone: string) => {
           sent.push(phone);
         },
       },
       budget,
     );
+    const opts = { tenantId: 'venue-a', purpose: 'guest_otp' as const };
     for (let i = 0; i < 5; i++)
-      await provider.send('+998901234567', 'code', { tenantId: 'venue-a' });
-    await refusal(
-      provider.send('+998901234567', 'code', { tenantId: 'venue-a' }),
-    );
+      await provider.send('+998901234567', 'code', opts);
+    await refusal(provider.send('+998901234567', 'code', opts));
     expect(sent).toHaveLength(5);
   });
 });

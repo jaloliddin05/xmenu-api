@@ -187,6 +187,7 @@ const EXPECTED: Record<string, string> = {
   'GET /shifts/:id': 'shifts',
   'POST /shifts/:id/close': 'shifts',
   'POST /shifts/:id/reconcile': 'shifts',
+  'POST /sms/smsxabarnoma/:secret': 'public',
   'DELETE /telegram-bot': 'venue',
   'GET /telegram-bot': 'venue',
   'PUT /telegram-bot': 'venue',

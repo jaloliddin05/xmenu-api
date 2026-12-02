@@ -1012,8 +1012,12 @@ data: {"reason":"token_expired"}
 платформы (`OPS_CHAT_ID`), не чаще раза в час на заведение (ключ Redis `ops:guest-login-unavailable:{id}`); проверка
 идёт при запросах `methods`, `GET /tenant/config` и `GET /organization/:id/publication`.
 
-`POST /auth/customer/otp/request` → `{ "resendAfter": 60, "codeLength": 6 }`: поле ввода кода строится по
-`codeLength`, а не по константе во фронте. Код по SMS уходит только гостям заведения, которое принимает заказы:
+`POST /auth/customer/otp/request` → `{ "resendAfter": 60, "codeLength": 6, "deliveryDelayed": false }`: поле ввода
+кода строится по `codeLength`, а не по константе во фронте. `deliveryDelayed: true`: SMS-провайдер принял сообщение,
+но держит его на модерации (smsxabarnoma `PENDING_REVIEW`), код может прийти с задержкой; клиент показывает под полем
+кода подсказку и сразу предлагает вход через Telegram, если он доступен (`GET /auth/customer/methods`). Провайдер
+отказал или не ответил (нет денег, ключ, блокировка текста, лимит ключа, сбой сети) → `503 sms_unavailable` без
+подробностей, причина в логе и в ops-чате; клиент предлагает Telegram, если он есть. Код по SMS уходит только гостям заведения, которое принимает заказы:
 канал «доставка» выключен → `422 ordering_channel_disabled`, включён без публикации → `422 ordering_not_published`
 (SMS не отправляется; неактивное заведение по-прежнему `403 tenant_inactive`). Исчерпан суточный потолок SMS
 заведения или платформы → `429 sms_limit` с `retryAfter` до полуночи по Ташкенту. Название заведения попадает в SMS
@@ -2042,8 +2046,8 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
   `/orders/:id/payment/retry`, `POST /customers/me/addresses`, `…/:id/default`.
 
 Не считаются (вебхуки провайдеров приходят с их адресов): `POST /payments/click/:tenantId/prepare|complete`,
-`POST /payments/payme/:tenantId`, `POST /telegram/bot/:botKey/webhook`, `POST /telegram/orders/webhook`. Они защищены
-подписью или секретом. Общего лимита на остальные POST владельца нет: они требуют токен.
+`POST /payments/payme/:tenantId`, `POST /telegram/bot/:botKey/webhook`, `POST /telegram/orders/webhook`,
+`POST /sms/smsxabarnoma/:secret`. Они защищены подписью или секретом. Общего лимита на остальные POST владельца нет: они требуют токен.
 
 ## Служебные маршруты: здоровье и TLS
 
@@ -2053,6 +2057,7 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 |---|---|
 | `GET /health` | `200 { "status": "ok" }`: процесс отвечает; в базу и Redis не ходит (проверка живости, `HEALTHCHECK` образа) |
 | `GET /health/ready` | `200 { "status": "ok", "checks": { "database": "up", "redis": "up" } }`; если база или Redis не ответили за 2 с, `503` с тем же телом (`"status": "unavailable"`, упавшая зависимость `"down"`), причина только в логе |
+| `POST /sms/smsxabarnoma/:secret` | отчёт smsxabarnoma.uz о доставке SMS (`callbackUrl` каждой SMS при https `PUBLIC_API_URL`). Секрет в пути (`SMSXABARNOMA_WEBHOOK_SECRET`) сравнивается за константное время; неверный или незаданный → `404 not_found`. Отчёт не подписан, поэтому его тело не считается правдой: из него берётся только `id`, статус бэкенд читает сам (`GET /sms/:id` провайдера) и пишет в `sms_message`. После секрета ответ всегда `200 { "ok": true }` (неизвестный id, повтор, сбой чтения: строка в лог без телефона). Код: `sms/sms-webhook.controller.ts`, `sms/sms-delivery-report.service.ts`. В OpenAPI его нет |
 | `GET /internal/tls/allow?domain=<host>` | вопрос Caddy перед выпуском сертификата (on-demand TLS, `ask`): `200` без тела, если хост принадлежит активному заведению (`{slug}.PLATFORM_DOMAIN` или подтверждённый свой домен, то же правило, что у `GET /tenant/by-host`), иначе `404` без тела. В OpenAPI его нет |
 
 `/internal/tls/allow` отвечает только запросу изнутри сети сервера: адрес TCP-собеседника (не `X-Forwarded-For`)
