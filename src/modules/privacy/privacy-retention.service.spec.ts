@@ -31,6 +31,7 @@ function setup(c: Partial<Record<string, number[]>> = {}) {
     staff_session: table(c.sessions ?? []),
     customer_auth_event: table(c.guestEvents ?? []),
     customer_session: table(c.guestSessions ?? []),
+    sms_message: table(c.smsMessages ?? []),
     application: table(c.applications ?? []),
     staff_push_subscription: table(c.pushSubscriptions ?? []),
   };
@@ -112,6 +113,22 @@ describe('PrivacyRetentionService.run', () => {
     });
   });
 
+  it('deletes SMS delivery records after 90 days', async () => {
+    const { prisma, service } = setup({ smsMessages: [4] });
+    const r = await service.run(now, {});
+    expect(r.smsMessages).toBe(4);
+    expect(
+      (
+        prisma.sms_message.findMany.mock.calls[0] as unknown as [
+          { where: { created_at: { lt: Date } } },
+        ]
+      )[0].where.created_at.lt.getTime(),
+    ).toBe(now.getTime() - 90 * DAY);
+    expect(prisma.sms_message.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['id0', 'id1', 'id2', 'id3'] } },
+    });
+  });
+
   it('deletes dead push subscriptions: 10 failures, or failing for over 30 days without a success', async () => {
     const { prisma, service } = setup({ pushSubscriptions: [3] });
     const r = await service.run(now, {});
@@ -157,6 +174,7 @@ describe('PrivacyRetentionService.run', () => {
       staffSessions: 0,
       customerAuthEvents: 0,
       customerSessions: 0,
+      smsMessages: 0,
       applications: 0,
       pushSubscriptions: 0,
     });
@@ -179,5 +197,6 @@ describe('PrivacyRetentionService.run', () => {
     ]);
     expect(log.mock.calls[0][0]).toContain('push_subscription deleted=0');
     expect(log.mock.calls[0][0]).toContain('customer_session deleted=0');
+    expect(log.mock.calls[0][0]).toContain('sms_message deleted=0');
   });
 });

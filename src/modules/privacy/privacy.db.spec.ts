@@ -280,6 +280,33 @@ describeDb('guest anonymization and retention (PostgreSQL)', () => {
     await prisma.customer_auth_event.deleteMany({ where: { type: marker } });
   });
 
+  it('retention deletes SMS delivery records older than 90 days', async () => {
+    const now = new Date();
+    const ago = (d: number) =>
+      new Date(now.getTime() - d * 24 * 60 * 60 * 1000);
+    const marker = randomUUID();
+    await prisma.sms_message.createMany({
+      data: [91, 89].map((d) => ({
+        provider: 'console',
+        idempotency_key: `${marker}-${d}`,
+        purpose: 'guest_otp' as const,
+        status: 'DELIVERED',
+        created_at: ago(d),
+      })),
+    });
+
+    await retention.run(now, {});
+
+    const left = await prisma.sms_message.findMany({
+      where: { idempotency_key: { startsWith: marker } },
+      select: { idempotency_key: true },
+    });
+    expect(left.map((m) => m.idempotency_key)).toEqual([`${marker}-89`]);
+    await prisma.sms_message.deleteMany({
+      where: { idempotency_key: { startsWith: marker } },
+    });
+  });
+
   it('retention deletes dead push subscriptions only: 10 failures, or failing 30+ days without a success', async () => {
     const now = new Date();
     const day = 24 * 60 * 60 * 1000;

@@ -5,12 +5,13 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
-import { Job, Queue, Worker } from 'bullmq';
+import { Job, Queue, UnrecoverableError, Worker } from 'bullmq';
 import { bullConnection } from 'src/infra/redis/bull-connection';
 import { errorMessage } from 'src/infra/helper/error-text';
 import { maskPhone } from 'src/infra/helper/auth/customer-validators';
 import { SMS_PROVIDER } from 'src/modules/sms/providers/sms-provider.interface';
 import type { SmsProvider } from 'src/modules/sms/providers/sms-provider.interface';
+import { SmsProviderError } from 'src/modules/sms/sms-provider-error';
 
 export const OWNER_NOTIFICATION_QUEUE_NAME = 'owner-notification';
 export const OWNER_NOTIFICATION_QUEUE = Symbol('OWNER_NOTIFICATION_QUEUE');
@@ -31,8 +32,22 @@ export interface OwnerNotificationQueue {
 export class OwnerNotificationSender {
   constructor(@Inject(SMS_PROVIDER) private readonly sms: SmsProvider) {}
 
-  send(job: OwnerNotificationJob): Promise<void> {
-    return this.sms.send(job.phone, job.text);
+  /**
+   * `jobId`: the queue job, whose retries must not send the SMS twice (the provider deduplicates by the key). A
+   * refusal that a retry cannot fix (money, key, text) ends the job at once.
+   */
+  async send(job: OwnerNotificationJob, jobId?: string): Promise<void> {
+    try {
+      await this.sms.send(job.phone, job.text, {
+        purpose: 'staff_notice',
+        idempotencyKey: jobId ? `owner-notice:${jobId}` : undefined,
+        template: job.text,
+      });
+    } catch (err) {
+      if (err instanceof SmsProviderError && !err.retryable)
+        throw new UnrecoverableError(err.message);
+      throw err;
+    }
   }
 }
 
@@ -55,7 +70,7 @@ export class BullOwnerNotificationQueue
     if (!this.enabled) return;
     this.worker = new Worker<OwnerNotificationJob>(
       OWNER_NOTIFICATION_QUEUE_NAME,
-      (job) => this.sender.send(job.data),
+      (job) => this.sender.send(job.data, job.id),
       { connection: bullConnection(), concurrency: 2 },
     );
     this.worker.on(

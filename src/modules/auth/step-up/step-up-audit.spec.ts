@@ -16,7 +16,10 @@ import {
   type OwnerNotificationQueue,
 } from './owner-notification.queue';
 import { OwnerSecurityNotifier } from './owner-security-notifier.service';
-import { ownerSecuritySms, smsVenueName } from './owner-security-texts';
+import { ownerSecuritySms } from './owner-security-texts';
+import { smsParts } from 'src/modules/sms/sms-parts';
+import { SmsProviderError } from 'src/modules/sms/sms-provider-error';
+import { UnrecoverableError } from 'bullmq';
 import { STEP_UP_ACTIONS, StepUp } from './step-up.decorator';
 
 const ORG = '11111111-1111-4111-8111-111111111111';
@@ -127,7 +130,7 @@ describe('OwnerSecurityNotifier', () => {
     expect(queued).toEqual([
       {
         phone: '+998901234567',
-        text: 'В Xmenu изменены настройки (платёжные ключи Payme) заведения «Mant». Если это были не вы, смените пароль.',
+        text: 'Xmenu: изменены платёжные ключи Payme. Не вы? Смените пароль.',
       },
     ]);
   });
@@ -172,22 +175,55 @@ describe('owner notification queue without workers (ORDER_QUEUES=off)', () => {
   });
 });
 
-describe('owner security SMS texts', () => {
-  it('every action has a text naming the venue, without technical words', () => {
-    for (const action of STEP_UP_ACTIONS) {
-      const text = ownerSecuritySms(action, 'Mant', 'click');
-      expect(text).toContain('«Mant»');
-      expect(text).toMatch(/^В Xmenu /);
-      expect(text).not.toMatch(/[A-Z]{2,}_[A-Z]|step|token|undefined/i);
-    }
-  });
+describe('OwnerNotificationSender', () => {
+  it('a job retry sends with the same idempotency key; a refusal a retry cannot fix ends the job', async () => {
+    const send = jest.fn(async () => undefined);
+    const sender = new OwnerNotificationSender({ send });
+    const job = { phone: '+998901234567', text: 'Xmenu: отключена iiko.' };
+    await sender.send(job, '42');
+    await sender.send(job, '42');
+    expect(send.mock.calls).toEqual([
+      [
+        job.phone,
+        job.text,
+        {
+          purpose: 'staff_notice',
+          idempotencyKey: 'owner-notice:42',
+          template: job.text,
+        },
+      ],
+      [
+        job.phone,
+        job.text,
+        {
+          purpose: 'staff_notice',
+          idempotencyKey: 'owner-notice:42',
+          template: job.text,
+        },
+      ],
+    ]);
 
-  it('the venue name is cleaned like in every SMS: one line, at most 30 characters, no links or phones', () => {
-    expect(smsVenueName('  Mant\n  Chilonzor  ')).toBe('Mant Chilonzor');
-    const long = smsVenueName('x'.repeat(100));
-    expect(long).toHaveLength(30);
-    expect(smsVenueName(null)).toBe('');
-    expect(smsVenueName('Звоните +998 90 123 45 67')).toBe('');
-    expect(smsVenueName('pay.example.com')).toBe('');
+    send.mockRejectedValueOnce(new SmsProviderError('payment', 402, null));
+    await expect(sender.send(job, '43')).rejects.toBeInstanceOf(
+      UnrecoverableError,
+    );
+    const outage = new SmsProviderError('unavailable', null, null);
+    send.mockRejectedValueOnce(outage);
+    await expect(sender.send(job, '44')).rejects.toBe(outage);
+  });
+});
+
+describe('owner security SMS texts', () => {
+  it('every action has a short text without the venue name or technical words', () => {
+    for (const action of STEP_UP_ACTIONS) {
+      for (const provider of [undefined, 'click', 'payme']) {
+        const text = ownerSecuritySms(action, provider);
+        expect(text).toMatch(/^Xmenu: /);
+        expect(text).not.toContain('«');
+        expect(text).not.toMatch(/[A-Z]{2,}_[A-Z]|step|token|undefined/i);
+        // One SMS part in Cyrillic (UCS-2)
+        expect(smsParts(text)).toBe(1);
+      }
+    }
   });
 });

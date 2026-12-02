@@ -345,6 +345,16 @@ describeDb(
           auth: 'a',
         },
       });
+      // Delivery record of a guest code (no personal data; it outlives the venue with organization_id = null)
+      await prisma.sms_message.create({
+        data: {
+          provider: 'console',
+          idempotency_key: uniq(),
+          purpose: 'guest_otp',
+          organization_id: orgId,
+          status: 'SENT',
+        },
+      });
 
       return {
         orgId,
@@ -385,6 +395,7 @@ describeDb(
         staff_push_subscription: await prisma.staff_push_subscription.count({
           where: byOrg,
         }),
+        sms_message: await prisma.sms_message.count({ where: byOrg }),
         organization_payment_provider:
           await prisma.organization_payment_provider.count({ where: byOrg }),
         organization_telegram_bot: await prisma.organization_telegram_bot.count(

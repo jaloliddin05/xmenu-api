@@ -1,5 +1,6 @@
 import type { Job } from 'bullmq';
 import { AppException } from 'src/infra/errors/app-exception';
+import { SmsProviderError } from 'src/modules/sms/sms-provider-error';
 import { EscalationProcessor } from './escalation.processor';
 import { ESCALATION_STEPS } from './order-queue.service';
 
@@ -50,6 +51,38 @@ describe('Escalation chain', () => {
     expect(ops.alert).toHaveBeenCalledWith(expect.stringContaining('№1001'));
   });
 
+  it.each([
+    'auth',
+    'payment',
+    'forbidden',
+    'content_blocked',
+    'limit',
+    'rejected',
+  ] as const)(
+    'a provider refusal a retry cannot fix (%s) becomes an ops alert, the job does not fail',
+    async (reason) => {
+      const { run, ops, sms } = setup('pending_acceptance');
+      sms.send.mockRejectedValueOnce(new SmsProviderError(reason, 400, null));
+      await expect(run('esc-sms')).resolves.toBeUndefined();
+      expect(ops.alert).toHaveBeenCalledWith(
+        expect.stringContaining('SMS-провайдер отказал'),
+      );
+    },
+  );
+
+  it('a provider outage fails the job (retried by the queue with the same idempotency key)', async () => {
+    const { run, sms } = setup('pending_acceptance');
+    sms.send.mockRejectedValue(new SmsProviderError('unavailable', null, null));
+    await expect(run('esc-sms')).rejects.toBeInstanceOf(SmsProviderError);
+    await expect(run('esc-sms')).rejects.toBeInstanceOf(SmsProviderError);
+    const keys = sms.send.mock.calls.map(
+      (c) =>
+        (c as unknown as [string, string, { idempotencyKey: string }])[2]
+          .idempotencyKey,
+    );
+    expect(keys).toEqual([`esc-sms:${ORDER_ID}`, `esc-sms:${ORDER_ID}`]);
+  });
+
   it('another SMS failure still fails the job (retried by the queue)', async () => {
     const { run, sms } = setup('pending_acceptance');
     sms.send.mockRejectedValueOnce(new Error('provider down'));
@@ -80,9 +113,17 @@ describe('Escalation chain', () => {
     await run('esc-cancel');
     expect(restaurant.ping).toHaveBeenCalledWith(ORDER_ID, 1);
     // counted towards the venue's daily SMS ceiling
-    expect(sms.send).toHaveBeenCalledWith('+998901234567', expect.any(String), {
-      tenantId: 'org-1',
-    });
+    expect(sms.send).toHaveBeenCalledWith(
+      '+998901234567',
+      'Xmenu: buyurtma #1001 tasdiqlanishini kutmoqda! Telegram guruhini oching.',
+      {
+        tenantId: 'org-1',
+        purpose: 'branch_escalation',
+        idempotencyKey: `esc-sms:${ORDER_ID}`,
+        template:
+          'Xmenu: buyurtma #{number} tasdiqlanishini kutmoqda! Telegram guruhini oching.',
+      },
+    );
     expect(transitions.transition).toHaveBeenCalledWith(
       expect.objectContaining({
         orderId: ORDER_ID,

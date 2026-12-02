@@ -91,7 +91,10 @@ export class StaffInvitationService {
         deliver: (code) => {
           if (!invitation) return Promise.resolve();
           void this.sms
-            .send(phone, SMS_TEXT.staff.ru(OTP_BRAND, code))
+            .send(phone, SMS_TEXT.staff.ru(OTP_BRAND, code), {
+              purpose: 'staff_otp',
+              template: SMS_TEXT.staff.ru(OTP_BRAND, '{code}'),
+            })
             .catch((err: unknown) => {
               this.logger.warn(
                 `invitation code not delivered: ${errorMessage(err)}`,

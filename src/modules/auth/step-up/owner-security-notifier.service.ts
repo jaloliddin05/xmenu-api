@@ -5,7 +5,7 @@ import {
   OWNER_NOTIFICATION_QUEUE,
   type OwnerNotificationQueue,
 } from './owner-notification.queue';
-import { ownerSecuritySms, smsVenueName } from './owner-security-texts';
+import { ownerSecuritySms } from './owner-security-texts';
 import type { StepUpAction } from './step-up.decorator';
 
 export interface CriticalActor {
@@ -40,11 +40,7 @@ export class OwnerSecurityNotifier {
     if (!actor.phone) return;
     await this.queue.enqueue({
       phone: actor.phone,
-      text: ownerSecuritySms(
-        action,
-        smsVenueName(actor.organization?.name),
-        provider,
-      ),
+      text: ownerSecuritySms(action, provider),
     });
   }
 }

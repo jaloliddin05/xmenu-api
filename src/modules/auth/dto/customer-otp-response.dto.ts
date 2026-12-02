@@ -10,4 +10,11 @@ export class CustomerOtpRequestResponseDto {
 
   @ApiProperty({ example: 6, description: 'Digits in the code (OTP_LENGTH)' })
   codeLength: number;
+
+  @ApiProperty({
+    example: false,
+    description:
+      'The SMS provider holds the message for moderation: the code may arrive late (the client offers Telegram at once, if the venue has it)',
+  })
+  deliveryDelayed: boolean;
 }

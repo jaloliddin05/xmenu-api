@@ -18,13 +18,14 @@ export interface RetentionResult {
   staffSessions: number;
   customerAuthEvents: number;
   customerSessions: number;
+  smsMessages: number;
   applications: number;
   pushSubscriptions: number;
 }
 
 /**
- * Daily retention: anonymizes old orders and deletes old audit rows (staff and guests), expired sessions, landing
- * applications and dead push subscriptions.
+ * Daily retention: anonymizes old orders and deletes old audit rows (staff and guests), expired sessions, SMS
+ * delivery records, landing applications and dead push subscriptions.
  * In batches and idempotent: a repeated or interrupted run just finds less to do.
  */
 @Injectable()
@@ -103,6 +104,16 @@ export class PrivacyRetentionService {
             where: { id: { in: ids } },
           }),
       ),
+      smsMessages: await this.inBatches(
+        (take) =>
+          this.prisma.sms_message.findMany({
+            where: { created_at: { lt: cut.smsMessages } },
+            select: { id: true },
+            take,
+          }),
+        (ids) =>
+          this.prisma.sms_message.deleteMany({ where: { id: { in: ids } } }),
+      ),
       applications: await this.inBatches(
         (take) =>
           this.prisma.application.findMany({
@@ -145,7 +156,8 @@ export class PrivacyRetentionService {
     this.logger.log(
       `retention: orders anonymized=${result.orders} staff_auth_event deleted=${result.staffAuthEvents} ` +
         `staff_session deleted=${result.staffSessions} customer_auth_event deleted=${result.customerAuthEvents} ` +
-        `customer_session deleted=${result.customerSessions} application deleted=${result.applications} ` +
+        `customer_session deleted=${result.customerSessions} sms_message deleted=${result.smsMessages} ` +
+        `application deleted=${result.applications} ` +
         `push_subscription deleted=${result.pushSubscriptions}`,
     );
     return result;

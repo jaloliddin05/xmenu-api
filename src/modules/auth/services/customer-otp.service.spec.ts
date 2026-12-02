@@ -63,9 +63,9 @@ describe('CustomerOtpService', () => {
 
   it('writes the SMS in the requested language (uz is Latin script)', async () => {
     const texts: Record<string, RegExp> = {
-      ru: /Код для входа в Mant/,
-      uz: /Mant ga kirish uchun kod/,
-      en: /Your Mant sign-in code/,
+      ru: /^Код входа Mant: \d{6}\./,
+      uz: /^Mant: kirish kodi \d{6}\./,
+      en: /^Mant sign-in code: \d{6}\./,
     };
     let i = 0;
     for (const lang of ['ru', 'uz', 'en'] as const) {
@@ -87,7 +87,7 @@ describe('CustomerOtpService', () => {
       'customer',
       'ru',
     );
-    expect(sms.sent[0].text).toMatch(/^Код для входа в Xmenu: \d{6}\./);
+    expect(sms.sent[0].text).toMatch(/^Код входа Xmenu: \d{6}\./);
     await otp.request(
       { ...TENANT, brandName: 'Кафе «Самса» №1' },
       '+998901234568',
@@ -95,7 +95,7 @@ describe('CustomerOtpService', () => {
       'customer',
       'ru',
     );
-    expect(sms.sent[1].text).toMatch(/^Код для входа в Кафе Самса 1: \d{6}\./);
+    expect(sms.sent[1].text).toMatch(/^Код входа Кафе Самса 1: \d{6}\./);
   });
 
   it('falls back to the venue default language when none is passed', async () => {
@@ -265,7 +265,54 @@ describe('CustomerOtpService', () => {
     );
     await recording.request(TENANT, PHONE, IP);
     await recording.request(STAFF, PHONE, IP, 'staff');
-    expect(calls).toEqual([{ tenantId: TENANT.id }, { tenantId: undefined }]);
+    expect(calls).toEqual([
+      {
+        tenantId: TENANT.id,
+        purpose: 'guest_otp',
+        template: 'Код входа {brand}: {code}. Никому не говорите',
+      },
+      {
+        tenantId: undefined,
+        purpose: 'staff_otp',
+        template: 'Код подтверждения {brand}: {code}. Никому не сообщайте.',
+      },
+    ]);
+  });
+
+  it('tells when the provider holds the SMS for moderation (delayed); never sends an idempotency key for a code', async () => {
+    const calls: { idempotencyKey?: string }[] = [];
+    let delayed = true;
+    const recording = new CustomerOtpService(
+      redis as unknown as Redis,
+      cfg,
+      {
+        send: async (
+          _p: string,
+          _t: string,
+          opts: { idempotencyKey?: string },
+        ) => {
+          calls.push(opts);
+          return { delayed };
+        },
+      },
+      new RateLimitService(redis as unknown as Redis),
+    );
+    await expect(recording.requestDelivery(TENANT, PHONE, IP)).resolves.toEqual(
+      { resendAfter: 60, delayed: true },
+    );
+    delayed = false;
+    await expect(
+      recording.requestDelivery(TENANT, '+998901234568', IP),
+    ).resolves.toEqual({ resendAfter: 60, delayed: false });
+    // request() keeps answering the pause only
+    await expect(recording.request(TENANT, '+998901234569', IP)).resolves.toBe(
+      60,
+    );
+    expect(calls.map((c) => c.idempotencyKey)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 
   it('validates the code format against OTP_LENGTH', () => {

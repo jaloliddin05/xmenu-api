@@ -2,7 +2,11 @@ import { revalidateEnvIssues } from 'src/modules/revalidate-queue/revalidate-con
 import { domainEnvIssues } from 'src/modules/tenant-domain/domain-config';
 import { telegramApiEnvIssues } from 'src/infra/telegram/telegram-api-url';
 import { iikoApiEnvIssues } from 'src/infra/iiko/iiko-api-url';
-import { isSmsConfigured, smsEnvIssues } from 'src/modules/sms/sms.module';
+import {
+  isSmsConfigured,
+  SMS_PROVIDER_NAMES,
+  smsEnvIssues,
+} from 'src/modules/sms/sms-config';
 import { customerAuthEnvIssues } from 'src/modules/auth/customer-auth.config';
 import { parsePaymentConfigKey } from 'src/modules/payment/domain/payment-crypto';
 import { platformDomainFrom } from 'src/modules/tenant/host';
@@ -95,11 +99,17 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   {
     name: 'SMS_PROVIDER',
     kind: 'enum',
-    values: ['eskiz', 'telegram', 'console'],
+    values: SMS_PROVIDER_NAMES,
   },
   str('ESKIZ_EMAIL'),
   secret('ESKIZ_PASSWORD'),
   str('ESKIZ_FROM'),
+  // smsxabarnoma.uz (temporary instead of Eskiz): key, base and webhook secret rules in smsxabarnomaEnvIssues
+  secret('SMSXABARNOMA_API_KEY'),
+  str('SMSXABARNOMA_BASE_URL'),
+  secret('SMSXABARNOMA_WEBHOOK_SECRET'),
+  // Balance in sums below which the daily check alerts the ops chat (sms-alert.service.ts)
+  int('SMS_BALANCE_ALERT_THRESHOLD', 0),
   secret('OTP_BOT'),
   str('XMENU_CHAT_ID'),
   // Daily SMS ceilings (Asia/Tashkent day): sms-budget.service.ts; unset outside production = no ceiling

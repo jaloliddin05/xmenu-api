@@ -89,7 +89,10 @@ export class StaffPasswordService {
         deliver: (code) => {
           if (!known) return Promise.resolve();
           void this.sms
-            .send(phone, SMS_TEXT.staff.ru(OTP_BRAND, code))
+            .send(phone, SMS_TEXT.staff.ru(OTP_BRAND, code), {
+              purpose: 'staff_otp',
+              template: SMS_TEXT.staff.ru(OTP_BRAND, '{code}'),
+            })
             .catch((err: unknown) => {
               this.logger.warn(
                 `reset code not delivered: ${errorMessage(err)}`,

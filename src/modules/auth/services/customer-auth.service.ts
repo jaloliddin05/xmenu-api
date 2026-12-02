@@ -57,12 +57,16 @@ export class CustomerAuthService {
     tenant: Tenant,
     phone: string,
     ctx: RequestCtx,
-  ): Promise<{ resendAfter: number; codeLength: number }> {
+  ): Promise<{
+    resendAfter: number;
+    codeLength: number;
+    deliveryDelayed: boolean;
+  }> {
     if (!isValidPhone(phone)) throw new AppException('invalid_phone');
     await this.assertTakesGuests(tenant.id);
 
     try {
-      const resendAfter = await this.otp.request(
+      const { resendAfter, delayed } = await this.otp.requestDelivery(
         tenant,
         phone,
         ctx.ip,
@@ -73,7 +77,11 @@ export class CustomerAuthService {
         tenantId: tenant.id,
         phone,
       });
-      return { resendAfter, codeLength: this.cfg.otpLength };
+      return {
+        resendAfter,
+        codeLength: this.cfg.otpLength,
+        deliveryDelayed: delayed,
+      };
     } catch (err) {
       if (err instanceof AppException && err.code === 'sms_unavailable') {
         await this.events.log('otp_send_failed', ctx, {

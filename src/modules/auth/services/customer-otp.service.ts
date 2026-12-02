@@ -3,7 +3,11 @@ import type Redis from 'ioredis';
 import { createHmac, randomInt, timingSafeEqual } from 'crypto';
 import { REDIS } from 'src/infra/redis/redis.module';
 import { SMS_PROVIDER } from 'src/modules/sms/providers/sms-provider.interface';
-import type { SmsProvider } from 'src/modules/sms/providers/sms-provider.interface';
+import type {
+  SmsProvider,
+  SmsPurpose,
+  SmsSendResult,
+} from 'src/modules/sms/providers/sms-provider.interface';
 import { CUSTOMER_AUTH_CONFIG } from '../customer-auth.config';
 import type { CustomerAuthConfig } from '../customer-auth.config';
 import { RateLimitService, RateRule } from './rate-limit.service';
@@ -15,7 +19,8 @@ import type { Lang } from 'src/infra/http/request-helpers';
 import { isSmsConfigured } from 'src/modules/sms/sms.module';
 import { smsBrand } from './sms-brand';
 
-const SEND_TIMEOUT_MS = 5000;
+// Longer than the provider's own timeout (10 s, smsxabarnoma-sms.provider.ts): its answer decides, not this race
+const SEND_TIMEOUT_MS = 12_000;
 
 // attempts'ni oshiradi va saqlangan hash'ni qaytaradi (kalit yo'q bo'lsa nil)
 export const BUMP_LUA = `
@@ -33,17 +38,18 @@ export type OtpScope = 'customer' | 'staff';
 
 const KEY_PREFIX: Record<OtpScope, string> = { customer: 'otp', staff: 'sotp' };
 
+/**
+ * Every text fits one SMS part even with the longest venue name in Cyrillic (`smsBrand`, 30 characters): 70
+ * characters in UCS-2, 160 in GSM-7 (sms-parts.spec.ts). The code appears once.
+ */
 export const SMS_TEXT: Record<
   OtpScope,
   Record<Lang, (brand: string, code: string) => string>
 > = {
   customer: {
-    uz: (brand, code) =>
-      `${brand} ga kirish uchun kod: ${code}. Hech kimga bermang.`,
-    ru: (brand, code) =>
-      `Код для входа в ${brand}: ${code}. Никому не сообщайте.`,
-    en: (brand, code) =>
-      `Your ${brand} sign-in code: ${code}. Do not share it with anyone.`,
+    uz: (brand, code) => `${brand}: kirish kodi ${code}. Hech kimga bermang`,
+    ru: (brand, code) => `Код входа ${brand}: ${code}. Никому не говорите`,
+    en: (brand, code) => `${brand} sign-in code: ${code}. Do not share it.`,
   },
   staff: {
     uz: (brand, code) =>
@@ -54,6 +60,23 @@ export const SMS_TEXT: Record<
       `${brand} confirmation code: ${code}. Do not share it with anyone.`,
   },
 };
+
+/** What issuing a code returns: the pause before a new one, and whether its SMS may arrive late (moderation). */
+export interface OtpIssued {
+  resendAfter: number;
+  delayed: boolean;
+}
+
+export interface IssueOptions {
+  ip?: string;
+  scope?: OtpScope;
+  /** Which flow asks for the code; its pause and per-phone limits are separate from the other flows. */
+  purpose?: string;
+  deliver: (code: string) => Promise<SmsSendResult | void>;
+  /** Deliver even in OTP_DEV_MODE (the fixed dev code is otherwise never sent). */
+  alwaysDeliver?: boolean;
+  unavailableCode?: 'sms_unavailable' | 'telegram_unavailable';
+}
 
 @Injectable()
 export class CustomerOtpService {
@@ -105,9 +128,32 @@ export class CustomerOtpService {
     lang: Lang = tenant.defaultLanguage ?? 'ru',
     purpose?: string,
   ): Promise<number> {
+    return (await this.requestDelivery(tenant, phone, ip, scope, lang, purpose))
+      .resendAfter;
+  }
+
+  /** Like `request`, and tells whether the provider holds the SMS for moderation (`delayed`: it may come late). */
+  async requestDelivery(
+    tenant: { id: string; brandName: string; defaultLanguage?: Lang },
+    phone: string,
+    ip: string,
+    scope: OtpScope = 'customer',
+    lang: Lang = tenant.defaultLanguage ?? 'ru',
+    purpose?: string,
+  ): Promise<OtpIssued> {
     // The venue name reaches the SMS only cleaned (smsBrand): never free text from the platform's sender
-    return this.requestWith(tenant, phone, ip, scope, purpose, (code) =>
-      SMS_TEXT[scope][lang](smsBrand(tenant.brandName), code),
+    const text = SMS_TEXT[scope][lang];
+    return this.requestWith(
+      tenant,
+      phone,
+      ip,
+      scope,
+      purpose,
+      (code) => text(smsBrand(tenant.brandName), code),
+      {
+        purpose: scope === 'customer' ? 'guest_otp' : 'staff_otp',
+        template: text('{brand}', '{code}'),
+      },
     );
   }
 
@@ -124,7 +170,12 @@ export class CustomerOtpService {
     purpose: string,
     text: string,
   ): Promise<number> {
-    return this.requestWith(tenant, phone, ip, scope, purpose, () => text);
+    return (
+      await this.requestWith(tenant, phone, ip, scope, purpose, () => text, {
+        purpose: 'staff_notice',
+        template: text,
+      })
+    ).resendAfter;
   }
 
   private async requestWith(
@@ -134,20 +185,24 @@ export class CustomerOtpService {
     scope: OtpScope,
     purpose: string | undefined,
     textFor: (code: string) => string,
-  ): Promise<number> {
+    sms: { purpose: SmsPurpose; template: string },
+  ): Promise<OtpIssued> {
     if (!this.cfg.otpDevMode && !isSmsConfigured())
       throw platformMisconfigured(
         'sms',
         'the SMS provider (SMS_PROVIDER) lacks its credentials',
       );
-    return this.issue(tenant, phone, {
+    return this.issueDelivery(tenant, phone, {
       ip,
       scope,
       purpose,
-      // A guest code counts towards the venue's daily SMS ceiling; owner codes only towards the platform's
+      // A guest code counts towards the venue's daily SMS ceiling; owner codes only towards the platform's.
+      // Every code is a new message (no idempotency key): a resend is a new code.
       deliver: (code) =>
         this.sms.send(phone, textFor(code), {
           tenantId: scope === 'customer' ? tenant.id : undefined,
+          purpose: sms.purpose,
+          template: sms.template,
         }),
     });
   }
@@ -160,17 +215,17 @@ export class CustomerOtpService {
   async issue(
     tenant: { id: string; brandName: string },
     phone: string,
-    opts: {
-      ip?: string;
-      scope?: OtpScope;
-      /** Which flow asks for the code; its pause and per-phone limits are separate from the other flows. */
-      purpose?: string;
-      deliver: (code: string) => Promise<void>;
-      /** Deliver even in OTP_DEV_MODE (the fixed dev code is otherwise never sent). */
-      alwaysDeliver?: boolean;
-      unavailableCode?: 'sms_unavailable' | 'telegram_unavailable';
-    },
+    opts: IssueOptions,
   ): Promise<number> {
+    return (await this.issueDelivery(tenant, phone, opts)).resendAfter;
+  }
+
+  /** `issue` that also tells whether the provider holds the SMS for moderation. */
+  async issueDelivery(
+    tenant: { id: string; brandName: string },
+    phone: string,
+    opts: IssueOptions,
+  ): Promise<OtpIssued> {
     const scope = opts.scope ?? 'customer';
     // Telefon bo'yicha kalitlarda tenant YO'Q (tenant klientdan keladi — aylanib o'tib bo'lmasin)
     const p = KEY_PREFIX[scope];
@@ -219,9 +274,10 @@ export class CustomerOtpService {
       .expire(key, this.cfg.otpTtlSeconds)
       .exec();
 
+    let delayed = false;
     if (!this.cfg.otpDevMode || opts.alwaysDeliver) {
       try {
-        await Promise.race([
+        const sent = await Promise.race([
           opts.deliver(code),
           new Promise((_, reject) =>
             setTimeout(
@@ -230,6 +286,7 @@ export class CustomerOtpService {
             ).unref(),
           ),
         ]);
+        delayed = Boolean((sent as SmsSendResult | void)?.delayed);
       } catch (err) {
         await this.redis.del(key);
         await this.rateLimit.rollback(rules);
@@ -241,7 +298,7 @@ export class CustomerOtpService {
       }
     }
 
-    return this.cfg.otpCooldownSeconds;
+    return { resendAfter: this.cfg.otpCooldownSeconds, delayed };
   }
 
   /**

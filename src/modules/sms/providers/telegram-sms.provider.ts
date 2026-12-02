@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { sendCustomerOtpSms } from 'src/infra/helper/tg-bot/otp-bot';
-import { SmsProvider } from './sms-provider.interface';
+import { SmsTransport } from './sms-provider.interface';
 
 /**
  * Mijoz OTP kodlarini real SMS o'rniga jamoaning Telegram guruhiga
@@ -10,7 +10,8 @@ import { SmsProvider } from './sms-provider.interface';
  * o'zgarmaydi, faqat .env'dagi bitta qiymat.
  */
 @Injectable()
-export class TelegramSmsProvider implements SmsProvider {
+export class TelegramSmsProvider implements SmsTransport {
+  readonly name = 'telegram';
   async send(phone: string, text: string): Promise<void> {
     await sendCustomerOtpSms(phone, text);
   }

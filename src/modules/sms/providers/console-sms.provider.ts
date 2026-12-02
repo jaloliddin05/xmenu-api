@@ -1,9 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { SmsProvider } from './sms-provider.interface';
+import { SmsTransport } from './sms-provider.interface';
 
 /** Faqat development uchun: xabarni konsolga chiqaradi. */
 @Injectable()
-export class ConsoleSmsProvider implements SmsProvider {
+export class ConsoleSmsProvider implements SmsTransport {
+  readonly name = 'console';
   private readonly logger = new Logger('ConsoleSms');
 
   send(phone: string, text: string): Promise<void> {

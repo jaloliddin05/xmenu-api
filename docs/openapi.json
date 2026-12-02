@@ -9696,11 +9696,17 @@
             "type": "number",
             "example": 6,
             "description": "Digits in the code (OTP_LENGTH)"
+          },
+          "deliveryDelayed": {
+            "type": "boolean",
+            "example": false,
+            "description": "The SMS provider holds the message for moderation: the code may arrive late (the client offers Telegram at once, if the venue has it)"
           }
         },
         "required": [
           "resendAfter",
-          "codeLength"
+          "codeLength",
+          "deliveryDelayed"
         ]
       },
       "CustomerOtpVerifyDto": {
