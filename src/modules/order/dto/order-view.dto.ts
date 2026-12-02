@@ -146,6 +146,11 @@ export class OrderViewDto {
       'handed_to_external: the name of the external delivery service',
   })
   externalService: string | null;
+  @ApiProperty({
+    description:
+      'The timeline shows the "preparing" step: always for pickup; for delivery when the venue tracks its kitchen (or the order is preparing)',
+  })
+  trackPreparation: boolean;
 }
 
 class OrderExternalDto {
@@ -296,6 +301,14 @@ export class StaffOrderViewDto extends OrderViewDto {
   courier: OrderCourierDto | null = null;
   @ApiProperty({ type: String, nullable: true, format: 'date-time' })
   courierAssignedAt: string | null;
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    format: 'date-time',
+    description:
+      'When the order reached its final status (completed, cancelled, returned_to_restaurant, handed_to_external); null while live',
+  })
+  finishedAt: string | null;
   @ApiProperty({
     type: String,
     nullable: true,

@@ -1,5 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import type { OrderStatus } from '@prisma/client';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
+import { LiveEventBus } from 'src/modules/live/live-event-bus';
 import { TelegramApiService } from '../services/telegram-api.service';
 import type { DeliveryTimerKind } from '../domain/delivery-timers';
 import {
@@ -14,6 +16,7 @@ import {
 } from './order-messages';
 import type { OrderWithItems } from '../services/order-view';
 import { FINAL_STATUSES } from '../domain/order-state-machine';
+import { isPosControlled, kitchenModeOf } from '../domain/kitchen';
 
 const include = {
   items: { include: { options: true } },
@@ -26,6 +29,7 @@ const include = {
       phone: true,
     },
   },
+  pos_order: { select: { state: true } },
 } as const;
 
 /** A reply to the order card that still goes out when the card is gone (the chat moved to a supergroup). */
@@ -49,7 +53,39 @@ export class RestaurantNotifierService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly telegram: TelegramApiService,
+    @Optional() private readonly live?: LiveEventBus,
   ) {}
+
+  /**
+   * Buttons of the order card: the kitchen step follows the venue's kitchen queue, and an order iiko leads has no
+   * kitchen button (order/domain/kitchen.ts).
+   */
+  private async keyboard(order: {
+    id: string;
+    status: OrderStatus;
+    fulfillment: 'delivery' | 'pickup';
+    organization_id: string;
+    pos_order: { state: string } | null;
+  }) {
+    const [settings, integration] = await Promise.all([
+      this.prisma.organization_order_settings.findUnique({
+        where: { organization_id: order.organization_id },
+        select: { track_preparation: true },
+      }),
+      this.prisma.pos_integration.findUnique({
+        where: { organization_id: order.organization_id },
+        select: { status: true, courier_mode: true },
+      }),
+    ]);
+    const mode = kitchenModeOf(
+      settings?.track_preparation ?? false,
+      integration,
+    );
+    return buildRestaurantKeyboard(order, {
+      trackPreparation: mode.trackPreparation,
+      posControlled: isPosControlled(mode.posLive, order.pos_order?.state),
+    });
+  }
 
   private load(orderId: string) {
     return this.prisma.customer_order.findUnique({
@@ -74,7 +110,7 @@ export class RestaurantNotifierService {
       chatId,
       buildRestaurantText(order as OrderWithItems),
       {
-        reply_markup: buildRestaurantKeyboard(order),
+        reply_markup: await this.keyboard(order),
       },
     );
     if (!sent) return false;
@@ -97,7 +133,7 @@ export class RestaurantNotifierService {
       order.tg_chat_id,
       order.tg_message_id,
       buildRestaurantText(order as OrderWithItems),
-      buildRestaurantKeyboard(order),
+      await this.keyboard(order),
     );
     // The chat became a supergroup: migrateChat posts the cards of unfinished orders there afresh
     if (outcome.migrateToChatId)
@@ -112,10 +148,18 @@ export class RestaurantNotifierService {
    */
   async migrateChat(oldChatId: string, newChatId: string): Promise<void> {
     if (!oldChatId || !newChatId || oldChatId === newChatId) return;
+    const bound = await this.prisma.branch.findMany({
+      where: { telegram_chat_id: oldChatId },
+      select: { organization_id: true },
+    });
     const branches = await this.prisma.branch.updateMany({
       where: { telegram_chat_id: oldChatId },
       data: { telegram_chat_id: newChatId },
     });
+    // The branch list shows whether the chat is bound (docs/API.md, "События (SSE)")
+    if (branches.count > 0)
+      for (const orgId of new Set(bound.map((b) => b.organization_id)))
+        await this.live?.orgChanged(orgId, ['branches']);
     const orders = await this.prisma.customer_order.findMany({
       where: {
         tg_chat_id: oldChatId,
@@ -136,7 +180,7 @@ export class RestaurantNotifierService {
       const sent = await this.telegram.sendMessage(
         newChatId,
         buildRestaurantText(order as OrderWithItems),
-        { reply_markup: buildRestaurantKeyboard(order) },
+        { reply_markup: await this.keyboard(order) },
       );
       if (!sent) continue;
       await this.prisma.customer_order.update({

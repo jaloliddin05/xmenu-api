@@ -81,6 +81,7 @@ export function fakePosOrderWorld() {
     error: null,
     pos_number: null,
     pos_status: null,
+    pos_event_at: null,
     street_id: null,
     house: null,
     courier_name: null,
@@ -176,6 +177,9 @@ export function fakePosOrderWorld() {
     enabled: true,
     push: jest.fn(async () => undefined),
     check: jest.fn(async () => undefined),
+    delivered: jest.fn(async () => undefined),
+    deliveredCheck: jest.fn(async () => undefined),
+    silence: jest.fn(async () => undefined),
   };
   const alerts = {
     raise: jest.fn(async () => undefined),

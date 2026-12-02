@@ -6,11 +6,13 @@ import {
   Headers,
   HttpCode,
   Logger,
+  Optional,
   Param,
   Post,
 } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
+import { LiveOrderNotifier } from 'src/modules/live/live-order-notifier';
 import { Public } from 'src/modules/auth/decorators/public.decorator';
 import { OrderTransitionService } from 'src/modules/order/services/order-transition.service';
 import { parseTenantId } from 'src/modules/tenant/tenant-key';
@@ -42,6 +44,7 @@ export class PaymeController {
     private readonly prisma: PrismaService,
     private readonly configs: PaymentConfigService,
     private readonly transitions: OrderTransitionService,
+    @Optional() private readonly live?: LiveOrderNotifier,
   ) {}
 
   @Post()
@@ -71,7 +74,7 @@ export class PaymeController {
         return err(PAYME_ERROR.INSUFFICIENT_PRIVILEGE);
 
       return await new PaymeProtocol(
-        new PrismaPaymeStore(this.prisma, this.transitions, org.id),
+        new PrismaPaymeStore(this.prisma, this.transitions, org.id, this.live),
       ).handle(body);
     } catch (e) {
       this.logger.error(`${body?.method} failed: ${errorStack(e)}`);

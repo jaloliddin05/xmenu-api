@@ -7,8 +7,13 @@ import { customerAuthEnvIssues } from 'src/modules/auth/customer-auth.config';
 import { parsePaymentConfigKey } from 'src/modules/payment/domain/payment-crypto';
 import { platformDomainFrom } from 'src/modules/tenant/host';
 import { trustProxyEnvIssues } from 'src/infra/http/trust-proxy';
+import { dashboardVersionEnvIssues } from 'src/infra/http/dashboard-min-version';
 import { staffAuthEnvIssues } from '../index';
 import { stepUpEnvIssues } from 'src/modules/auth/step-up/step-up.config';
+import {
+  webPushEnvIssues,
+  webPushOffReason,
+} from 'src/modules/push/push.config';
 import { Env, EnvIssues, isProduction, isSet } from './env-issues';
 
 type Kind =
@@ -125,6 +130,13 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   // Per guest in one venue: order-limits.ts
   int('ORDER_ACTIVE_LIMIT_PER_CUSTOMER'),
   int('ORDER_HOURLY_LIMIT_PER_CUSTOMER'),
+  // Public event streams per process: modules/live/live-stream.service.ts
+  int('LIVE_PUBLIC_IP_LIMIT'),
+  int('LIVE_PUBLIC_MAX_STREAMS'),
+  // Guest order streams per IP and process (separate from staff): modules/live/live-stream.service.ts
+  int('LIVE_GUEST_IP_LIMIT'),
+  // Oldest dashboard build that works with this API; format: dashboardVersionEnvIssues
+  str('DASHBOARD_MIN_VERSION'),
   // Retention of personal data (modules/privacy/retention-cutoffs.ts)
   int('ORDER_PII_RETENTION_DAYS'),
   int('PAYMENT_FAILED_TTL_HOURS'),
@@ -138,8 +150,6 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   secret('IIKO_CLIENT_SECRET'),
   // format and production rule (official hosts, IIKO_OFFICIAL_API_HOSTS): iikoApiEnvIssues
   str('IIKO_API_BASE_URL'),
-  // Menu import interval in minutes (default 30; 5 at least, a day at most: pos-sync.queue.ts)
-  int('IIKO_MENU_IMPORT_MINUTES', 5),
   // Hosts iiko menu pictures may come from (empty: any public host): pos-image.store.ts
   str('IIKO_IMAGE_HOSTS'),
   // Revalidation
@@ -154,6 +164,10 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   int('STAFF_REFRESH_TTL_DAYS'),
   int('STAFF_SESSION_ABSOLUTE_DAYS'),
   int('STAFF_REFRESH_REUSE_LEEWAY_SECONDS'),
+  // Web push to staff; required in production, format: webPushEnvIssues
+  str('WEB_PUSH_VAPID_PUBLIC_KEY'),
+  secret('WEB_PUSH_VAPID_PRIVATE_KEY'),
+  str('WEB_PUSH_SUBJECT'),
   // Misc
   // /docs in production only when true (always on outside production): swagger.ts
   bool('SWAGGER_ENABLED'),
@@ -266,6 +280,7 @@ export type FeatureName =
   | 'revalidation'
   | 'order_notifications'
   | 'pos'
+  | 'web_push'
   | 'queues';
 
 export interface FeatureStatus {
@@ -356,6 +371,7 @@ export function featureStatus(env: Env): FeatureStatus[] {
       (!isSet(env, 'IIKO_APP_ID') || !isSet(env, 'IIKO_CLIENT_SECRET')) &&
         'IIKO_APP_ID and IIKO_CLIENT_SECRET are not set',
     ]),
+    feature('web_push', [webPushOffReason(env) ?? false]),
     feature('queues', [
       env.ORDER_QUEUES === 'off' &&
         'ORDER_QUEUES=off: no escalation or refund workers',
@@ -385,6 +401,8 @@ export function validateEnv(env: Env = process.env): EnvReport {
     domainEnvIssues(env),
     revalidateEnvIssues(env),
     trustProxyEnvIssues(env),
+    webPushEnvIssues(env),
+    dashboardVersionEnvIssues(env),
   ];
   return {
     production: isProduction(env),

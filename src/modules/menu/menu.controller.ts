@@ -20,6 +20,7 @@ import { CurrentTenant } from '../tenant/current-tenant.decorator';
 import type { Tenant } from '../tenant/tenant.service';
 import { MenuCategoryDto } from './dto/menu-view.dto';
 import { MenuService } from './menu.service';
+import { LIVE_PUBLIC_CACHE_CONTROL } from 'src/infra/http/cache-control';
 
 /** Mijoz ilovasi menyusi: ommaviy, tenant — X-Tenant-Id, til — ?lang yoki Accept-Language. */
 @ApiTags('Menu (customer)')
@@ -45,7 +46,7 @@ export class MenuController {
     description:
       'With a POS connected: leave out what is in the stop list of this branch (without it, only dishes stopped in every linked branch are left out)',
   })
-  @Header('Cache-Control', 'public, max-age=30')
+  @Header('Cache-Control', LIVE_PUBLIC_CACHE_CONTROL)
   @Header('Vary', 'X-Tenant-Id, Accept-Language')
   get(
     @CurrentTenant() tenant: Tenant,

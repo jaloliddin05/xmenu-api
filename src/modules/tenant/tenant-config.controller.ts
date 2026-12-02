@@ -15,6 +15,7 @@ import { CurrentTenant } from './current-tenant.decorator';
 import { TenantConfigDto } from './dto/tenant-config.dto';
 import { TenantConfigService } from './tenant-config.service';
 import type { Tenant } from './tenant.service';
+import { LIVE_PUBLIC_CACHE_CONTROL } from 'src/infra/http/cache-control';
 
 /** Public configuration of one venue for the QR menu and the delivery front-end. */
 @ApiTags('Tenant')
@@ -36,7 +37,7 @@ export class TenantConfigController {
       "ru, uz or en (or ?lang=); a language the venue does not offer gives the venue's default",
     required: false,
   })
-  @Header('Cache-Control', 'public, max-age=60')
+  @Header('Cache-Control', LIVE_PUBLIC_CACHE_CONTROL)
   @Header('Vary', 'X-Tenant-Id, Accept-Language')
   @ApiOperation({
     summary:

@@ -232,4 +232,108 @@ describeDb('guest anonymization and retention (PostgreSQL)', () => {
     await prisma.staff_auth_event.deleteMany({ where: { type: marker } });
     await prisma.application.deleteMany({ where: { description: marker } });
   });
+
+  it('retention deletes the guest sign-in log after 90 days and guest sessions 7 days after expiry', async () => {
+    const now = new Date();
+    const day = 24 * 60 * 60 * 1000;
+    const ago = (d: number) => new Date(now.getTime() - d * day);
+    const v = await venue();
+    const guest = await prisma.customer.create({
+      data: { organization_id: v.orgId, phone: '+998903333333' },
+    });
+    const marker = randomUUID();
+    await prisma.customer_auth_event.createMany({
+      data: [
+        { type: marker, customer_id: guest.id, created_at: ago(91) },
+        { type: marker, customer_id: guest.id, created_at: ago(89) },
+      ],
+    });
+    const session = (name: string, expiresAt: Date) =>
+      prisma.customer_session.create({
+        data: {
+          family_id: `${marker}-${name}`,
+          family_started_at: ago(60),
+          customer_id: guest.id,
+          organization_id: v.orgId,
+          token_hash: Buffer.from(`${marker}-${name}`),
+          expires_at: expiresAt,
+          ip: '203.0.113.5',
+        },
+      });
+    const expiredLongAgo = await session('old', ago(8));
+    const expiredRecently = await session('recent', ago(6));
+    const live = await session('live', new Date(now.getTime() + day));
+
+    await retention.run(now, {});
+
+    expect(
+      await prisma.customer_auth_event.count({ where: { type: marker } }),
+    ).toBe(1);
+    const left = await prisma.customer_session.findMany({
+      where: { customer_id: guest.id },
+      select: { id: true },
+    });
+    expect(left.map((s) => s.id).sort()).toEqual(
+      [expiredRecently.id, live.id].sort(),
+    );
+    expect(left.map((s) => s.id)).not.toContain(expiredLongAgo.id);
+    await prisma.customer_auth_event.deleteMany({ where: { type: marker } });
+  });
+
+  it('retention deletes dead push subscriptions only: 10 failures, or failing 30+ days without a success', async () => {
+    const now = new Date();
+    const day = 24 * 60 * 60 * 1000;
+    const ago = (d: number, extraMs = 0) =>
+      new Date(now.getTime() - d * day - extraMs);
+    const v = await venue();
+    const user = await prisma.user.create({
+      data: {
+        phone: `+99894${String(Date.now()).slice(-7)}`,
+        isActive: true,
+      },
+    });
+    const marker = randomUUID();
+    const make = (
+      name: string,
+      failures: number,
+      lastSuccess: Date | null,
+      created: Date,
+    ) =>
+      prisma.staff_push_subscription.create({
+        data: {
+          user_id: user.id,
+          organization_id: v.orgId,
+          endpoint: `https://fcm.googleapis.com/fcm/send/${marker}-${name}`,
+          p256dh: 'p',
+          auth: 'a',
+          failure_count: failures,
+          last_success_at: lastSuccess,
+          created_at: created,
+        },
+      });
+    await make('f10', 10, ago(1), ago(90));
+    await make('f9', 9, ago(1), ago(90));
+    await make('stale', 1, ago(30, 1), ago(90));
+    await make('edge', 1, ago(30), ago(90));
+    await make('never-old', 2, null, ago(30, 1));
+    await make('never-new', 2, null, ago(29));
+    await make('healthy-old', 0, ago(200), ago(300));
+    await make('healthy-never', 0, null, ago(300));
+
+    const result = await retention.run(now, {});
+
+    expect(result.pushSubscriptions).toBeGreaterThanOrEqual(3);
+    const left = await prisma.staff_push_subscription.findMany({
+      where: { endpoint: { contains: marker } },
+      select: { endpoint: true },
+    });
+    expect(left.map((r) => r.endpoint.split(`${marker}-`)[1]).sort()).toEqual([
+      'edge',
+      'f9',
+      'healthy-never',
+      'healthy-old',
+      'never-new',
+    ]);
+    await prisma.user.delete({ where: { id: user.id } });
+  });
 });

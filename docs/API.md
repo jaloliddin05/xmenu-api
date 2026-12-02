@@ -60,6 +60,7 @@ production `/docs` открыт только при `SWAGGER_ENABLED=true`, по
 | `domains` | добавление своего домена без `PLATFORM_DOMAIN` (только development: production без него не стартует) |
 | `translation` | `/translation` без ключа OpenAI |
 | `order_notifications` | вебхук платформенного бота заказов без секрета |
+| `web_push` | `GET /push/public-key` без ключей VAPID (только development: production без них не стартует) |
 | `delivery_link` | не ошибка запроса: пункт синхронизации кнопки меню бота `{ status: "skipped", code: "platform_misconfigured", feature: "delivery_link" }` без адреса сайта доставки |
 
 Какие функции выключены и почему, бэкенд печатает при старте (development) или не стартует (production);
@@ -369,6 +370,7 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | GET | `/couriers/pay-rates` | `venue` |  |  | ✓ | — |
 | GET | `/delivery/regions` | `venue` |  |  | ✓ | — |
 | GET | `/delivery/regions/{code}` | `venue` |  |  | ✓ | — |
+| GET | `/events/staff` | `orders` |  |  | ✓ | ✓ |
 | GET | `/external-services` | `orders` |  |  | ✓ | ✓ |
 | POST | `/file/upload` | `profile` |  |  | ✓ | ✓ |
 | DELETE | `/integrations/iiko` | `venue` |  | step-up | ✓ | — |
@@ -400,6 +402,7 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | GET | `/order/{id}/pos/streets` | `orders` |  |  | ✓ | ✓ |
 | POST | `/order/{id}/reject` | `orders` |  |  | ✓ | ✓ |
 | POST | `/order/{id}/status` | `orders` |  |  | ✓ | ✓ |
+| GET | `/order/board` | `orders` |  |  | ✓ | ✓ |
 | DELETE | `/organization/{id}` | `venue` | `id` | step-up | ✓ | — |
 | GET | `/organization/{id}` | `venue` | `id` |  | ✓ | — |
 | PUT | `/organization/{id}` | `venue` | `id` |  | ✓ | — |
@@ -431,6 +434,9 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | PATCH | `/product/{id}/images` | `venue` |  |  | ✓ | — |
 | DELETE | `/product/image/{id}` | `venue` |  |  | ✓ | — |
 | PATCH | `/product/index` | `venue` |  |  | ✓ | — |
+| GET | `/push/public-key` | `orders` |  |  | ✓ | ✓ |
+| DELETE | `/push/subscriptions` | `orders` |  |  | ✓ | ✓ |
+| POST | `/push/subscriptions` | `orders` |  |  | ✓ | ✓ |
 | GET | `/reports/couriers` | `reports` |  |  | ✓ | — |
 | GET | `/reports/external` | `reports` |  |  | ✓ | — |
 | GET | `/reports/problems` | `reports` |  |  | ✓ | — |
@@ -558,7 +564,7 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 
 Значения в `GET/PUT /order-settings` (минуты): `pickupReminderMinutes` (5, 1–60), `onTheWayAlertMinutes` (60,
 10–480), `doorWaitMinutes` (10, 1–60). Оператор настроек не читает: те же три значения приходят в `GET /order` полем
-`reminders { pickupReminderMinutes, onTheWayAlertMinutes, doorWaitMinutes }` (для подсветки опаздывающих заказов). Сообщения оператору идут в чат филиала (тот же бот, что и заказы), курьеру в
+`reminders { pickupReminderMinutes, onTheWayAlertMinutes, doorWaitMinutes }` (для подсветки опаздывающих заказов) и в `GET /order/board` полем `thresholds`. Сообщения оператору идут в чат филиала (тот же бот, что и заказы), курьеру в
 бот заведения. Каждый таймер срабатывает один раз; смена статуса снимает его.
 
 | Когда | Таймер от | Кому |
@@ -638,6 +644,244 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 - Язык сообщений: `language_code` Telegram курьера (`ru`, `uz`, `en`; иное → `ru`), обновляется при каждом апдейте.
 - Карточки уходят через очередь `courier-cards` (5 попыток); без очереди (`ORDER_QUEUES=off`) карточки не приходят.
 
+## Доска заказов (владелец и оператор)
+
+`GET /order/board?branchId=<uuid>` (право `orders`, как у `GET /order`): окно оператора (дашборд, `../docs/DELIVERY.md`,
+«Окно оператора»). Все живые заказы (`pending_acceptance`, `accepted`, `preparing`, `on_the_way`, `ready`,
+`problem_at_door`) заведения или одного филиала, без пагинации. Операторы к филиалам не привязаны: без `branchId` все
+филиалы. `branchId` не UUID → `400`, филиал другого заведения → `404 not_found`.
+
+Элемент облегчённый: без имени и телефона гостя, комментария, полного адреса и журнала; детали в `GET /order/{id}`.
+
+```json
+{
+  "serverTime": "2026-11-24T12:00:00.000Z",
+  "trackPreparation": false,
+  "items": [
+    {
+      "id": "0b6f8a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b",
+      "number": 1042,
+      "status": "pending_acceptance",
+      "fulfillmentMode": "delivery",
+      "createdAt": "2026-11-24T11:51:00.000Z",
+      "statusSince": "2026-11-24T11:58:00.000Z",
+      "acceptDeadlineAt": "2026-11-24T12:03:00.000Z",
+      "shortAddress": "Amir Temur ko‘chasi, 15",
+      "itemsCount": 5,
+      "itemsPreview": [{ "name": "Плов", "quantity": 2 }, { "name": "Самса", "quantity": 3 }],
+      "total": 125000,
+      "currency": "UZS",
+      "paymentMethod": "cash",
+      "cashChangeFrom": 200000,
+      "courier": null,
+      "posControlled": false,
+      "courierMode": "xmenu",
+      "queuePosition": null,
+      "attention": [],
+      "version": 1
+    }
+  ],
+  "thresholds": {
+    "pickupReminderMinutes": 5, "onTheWayAlertMinutes": 60, "doorWaitMinutes": 10,
+    "acceptanceTimeoutSeconds": 300, "posFailed": 0, "posReconnect": false, "posCouriers": false
+  },
+  "today": { "ordersCount": 37, "completedCount": 30, "revenue": 3450000, "finishedCount": 34 },
+  "completedTodayCount": 30
+}
+```
+
+- Порядок: по `statusSince` (дольше всех в своём статусе первым), при равенстве по номеру.
+- `statusSince`: вход в текущий статус по журналу (записи без смены статуса, например назначение курьера, не считаются);
+  нет записи → `createdAt`.
+- `acceptDeadlineAt`: только у `pending_acceptance`: вход в `pending_acceptance` + `acceptanceTimeoutSeconds` (у онлайн-заказа
+  ожидание начинается после оплаты, не с `createdAt`); в этот момент заказ отменяется автоматически. Иначе `null`.
+- `shortAddress`: строка адреса доставки без подъезда, этажа, квартиры и комментария; самовывоз `null`.
+- `itemsCount`: сумма количеств; `itemsPreview`: первые 4 позиции `{ name, quantity }`.
+- `courier`: `{ id, name } | null` (без телефона). `version`: версия заказа, растёт с каждой сменой статуса.
+- `trackPreparation` (в ответе): действующая очередь кухни заведения (настройка или подключённый iiko): доставка идёт
+  `accepted → preparing → ready`; иначе `accepted → ready`. Статус элемента приходит как есть (`accepted` и `preparing`
+  доска раскладывает по колонкам «Приняты» и «Готовятся»).
+- `queuePosition`: место в очереди кухни среди `accepted` по времени принятия (1 = первый), только при
+  `trackPreparation`; иначе `null`.
+- `posControlled`: заказ ведёт iiko (интеграция подключена и заказ передан, `pos.state = sent`): шаги кухни оператор
+  отмечает только с `override` (ниже). Заказ с застрявшей передачей (`pos_needs_action`) или «внесённый вручную» — `false`.
+- `courierMode`: `pos`, если курьеры заведения в iiko (назначение и снятие курьера → `409 pos_couriers_managed`), иначе `xmenu`.
+- Таймеры на экране считаются от `serverTime`, не от часов устройства.
+- `today` по суткам Asia/Tashkent: `ordersCount` дошедшие до заведения (вошли в `pending_acceptance`), `completedCount`
+  завершённые, `revenue` сумма `total` завершённых, `finishedCount` дошедшие сегодня до любого финального статуса
+  (`completed`, `cancelled`, `returned_to_restaurant`, `handed_to_external`); с учётом `branchId`.
+  `completedTodayCount` = `today.completedCount`.
+- Завершённые за сутки списком: `GET /order?finished=today&branchId=` (полные элементы списка с `finishedAt`,
+  курсорная пагинация как у списка; каждый статус по своему моменту: `completed_at`, `cancelled_at`,
+  `external_handed_at`, у `returned_to_restaurant` запись журнала). Другое значение `finished` → `400 validation_error`.
+
+`attention[]` (несколько сразу возможны; курьерские коды только у доставки и только если курьеры не у iiko,
+`thresholds.posCouriers: false`):
+
+| Код | Когда |
+|---|---|
+| `no_courier` | доставка `accepted` или `ready` без курьера |
+| `not_picked_up` | `ready` с курьером, «Забрал» не нажат `pickupReminderMinutes` после `readyAt` |
+| `long_on_the_way` | `on_the_way` дольше `onTheWayAlertMinutes` от «Забрал» |
+| `at_door` | `problem_at_door` |
+| `courier_returned` | `ready` без курьера после поездки (вход в `ready` из `on_the_way` или `problem_at_door`: «Не могу доставить» или курьера отключили); вместе с `no_courier` |
+| `pos_needs_action` | передача в iiko застряла (`failed`, `needs_street`), любой тип заказа |
+| `pos_silent` | заказ передан в iiko (`sent`), `accepted` или `preparing`, и iiko молчит 75 минут с последнего события о нём (или с передачи): обе проверки тишины ничего не дали. Дашборд предлагает «Отметить вручную» (`override`). Событие `order.attention` с этим кодом приходит после второй проверки |
+
+Признаки пересчитываются при каждом запросе (тикер в окне их не пересчитывает: обновление приходит с опросом).
+
+### Действия с ожидаемым статусом
+
+`POST /order/{id}/accept`, `/advance`, `/reject`, `/status` принимают в теле `expectedStatus` (необязательно): статус, в
+котором оператор видел заказ (карточка, колонка доски). Заказ в другом статусе не двигается: `409 order_status_conflict`,
+`details.status` = текущий статус. Это касается и гонки: два оператора одновременно жмут «Принять» с
+`expectedStatus: pending_acceptance` → один получает заказ, второй `409`. Без `expectedStatus` всё как раньше (повтор
+того же действия отвечает `200`; старый дашборд и кнопки Telegram).
+
+Самовывоз: `POST /order/{id}/status { status: "ready" }` из `accepted` проводит `accepted → preparing → ready` в одной
+транзакции (перетаскивание «Готовятся → Готовы» одним запросом); в журнале оба шага, гость получает одно уведомление.
+`advance` остаётся одним шагом.
+
+Очередь кухни (`trackPreparation`): `advance` из `accepted` у доставки ведёт в `preparing`, затем в `ready`; прямой
+`accepted → ready` доставки → `409 order_status_conflict`. Без очереди `preparing` у доставки недоступен; заказ, уже
+оказавшийся в `preparing` (очередь выключили), доходит до `ready` как обычно.
+
+Заказ под iiko (`posControlled`): шаги кухни (`accepted|preparing → preparing|ready`, у самовывоза и «Готов к выдаче») без
+`override: true` → `409 pos_status_managed`, `details.status`. С `override: true` (тело `advance` и `status`) шаг
+выполняется, в журнале `note: pos_override`, в ops-чат платформы строка с заведением и номером заказа (без данных
+гостя). Принять, отклонить, отменить, «Выдан» и решения у двери не меняются. Статусы iiko двигают заказ сами (актор
+`pos`, `docs/IIKO.md`; `CookingStarted` → `preparing`). Кнопок кухни у такого заказа нет и в чате филиала.
+
+## Web push сотрудникам (владелец и оператор)
+
+Уведомления о заказах в браузер или PWA дашборда, когда окно закрыто. Telegram-чат филиала остаётся запасным каналом.
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| GET | `/push/public-key` | `{ publicKey }` (VAPID, base64url) для `pushManager.subscribe({ applicationServerKey })`; без ключей на платформе `503 platform_misconfigured`, `details.feature: web_push` |
+| POST | `/push/subscriptions` `{ endpoint, keys: { p256dh, auth }, userAgent?, branchIds? }` | `204`; тело = `PushSubscription.toJSON()` + `navigator.userAgent` + выбор филиалов устройства |
+| DELETE | `/push/subscriptions` `{ endpoint }` | `204` |
+
+- Право `orders` (владелец и оператор). `endpoint` только `https`, до 1000 символов; ключи base64url; лишние поля → `400`.
+- Подписка одна на `endpoint`: повторная подписка обновляет ключи; другой сотрудник, вошедший в том же браузере,
+  забирает её себе (уведомления получает тот, кто вошёл сейчас).
+- Филиал устройства: `branchIds` (до 50 уникальных UUID филиалов своего заведения; пусто или нет поля = все филиалы).
+  Привязки оператора к филиалу нет: фильтр хранится у устройства (`branch_ids` в подписке), заказ филиала X приходит
+  подпискам с пустым списком или со списком, где есть X. `POST` задаёт состояние устройства целиком: повторный запрос
+  с тем же `endpoint` заменяет выбор, без поля сбрасывает на «все филиалы». Филиал другого заведения или несуществующий
+  → `404 not_found`, подписка не меняется; не UUID, дубликаты, больше 50 → `400 validation_error`.
+- `DELETE` удаляет только свою подписку; чужой или неизвестный `endpoint` отвечает тем же `204`, ничего не удаляя.
+- Выход: дашборд сам вызывает `DELETE /push/subscriptions` до `POST /auth/logout`. Сброс пароля, отключение сотрудника,
+  удаление пользователя или заведения удаляют подписки на сервере.
+
+Когда приходит (получатели: активные владельцы и операторы заведения, у кого есть подписка и чьё устройство следит за филиалом заказа или за всеми):
+
+| Событие | Заголовок | Текст |
+|---|---|---|
+| заказ вошёл в `pending_acceptance` (`new_order`) | «Новый заказ №1042» | «Доставка · 5 позиций · 125 000 сум» или «Самовывоз · …» |
+| курьер отметил проблему у двери (`at_door`) | «№1042: курьер у двери, гость не отвечает»; при отказе «№1042: гость отказался от заказа» | что сделать |
+| курьер нажал «Не могу доставить» (`cannot_deliver`) | «№1042: курьер не может доставить» | «Заказ снова готов, назначьте другого курьера» |
+
+Отключение курьера владельцем (заказ возвращается в `ready` от системы) push не шлёт, только сообщение в чат филиала.
+
+Payload (что получает service worker; без телефона, адреса, имени и состава: уведомления идут через серверы Google,
+Mozilla и Apple):
+
+```json
+{
+  "title": "Новый заказ №1042",
+  "body": "Доставка · 5 позиций · 125 000 сум",
+  "tag": "order-0b6f8a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b",
+  "data": { "url": "/order?o=0b6f8a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b", "orderId": "0b6f8a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b", "event": "new_order" }
+}
+```
+
+- Отправка: `TTL` 300 с, `Urgency: high`, `Topic` = id заказа без дефисов (непоказанное сообщение о заказе заменяется
+  новым); `tag` для `showNotification` сворачивает уведомления одного заказа.
+- Очередь `staff-push` (3 попытки, backoff от 5 с), переход заказа её не ждёт; повтор только для подписок с временной
+  ошибкой. Одно событие одной версии заказа рассылается один раз (Redis); событие, устаревшее к моменту отправки
+  (заказ уже принят), не шлётся.
+- Ответ push-сервиса `404`/`410` удаляет подписку; другие ошибки увеличивают `failure_count`, в лог только хост
+  push-сервиса. `403` не удаляет сразу: по RFC 8292 так отвечают на отклонённый токен VAPID (ключи платформы), а не на
+  исчезнувшую подписку. Мёртвые подписки убирает ежедневная задача сроков хранения: `failure_count` ≥ 10, либо ошибки и
+  больше 30 дней без успешной отправки (`last_success_at`, а если его не было, `created_at`). При `ORDER_QUEUES=off` отправка сразу, без повторов.
+
+## События (SSE)
+
+Живые данные на экранах меняются по событиям, а не по опросу: ни один фронт не повторяет запросы по таймеру, в том
+числе при обрыве связи. Событие тонкое (что изменилось и какой id), без данных гостя; клиент по нему перечитывает то,
+что показывает. Модуль `live` (`src/modules/live`).
+
+| Метод | Путь | Кто | Что приходит |
+|---|---|---|---|
+| GET | `/events/staff?branchId=` | владелец и оператор (`orders`), `Authorization: Bearer` | заказы, курьеры, данные заведения, iiko, привязка чата |
+| GET | `/events/guest` | гость (`Authorization` токена гостя, `X-Tenant-Id`) | `order.changed` своих заказов |
+| GET | `/events/public` | без входа, `X-Tenant-Id` | `content.changed` (меню, настройки, филиалы) |
+| GET | `/events/telegram-verification` | без входа, `X-Tenant-Id`, `X-Verification-Session: <sessionId>` | `verification.changed` одной сессии подтверждения |
+| GET | `/events/ping` | без входа | два комментария `: ping` с паузой 2 с и конец (проверка прокси в `smoke.sh`) |
+
+Поток читается через `fetch` и `ReadableStream` (не `EventSource`): токен и id сессии идут в заголовках и не попадают в
+URL и логи. Ответ `text/event-stream`, `Cache-Control: no-store`, `X-Accel-Buffering: no`.
+
+```text
+retry: 3000
+
+id: 1764300000000-0
+event: ready
+data: {}
+
+id: 1764300004211-0
+event: order.created
+data: {"orderId":"0b6f8a52-3c1d-4e7f-9a2b-5c6d7e8f9a0b","status":"pending_acceptance","version":1,"branchId":"6f1c…"}
+
+: hb
+
+event: bye
+data: {"reason":"token_expired"}
+```
+
+- `ready` (или `resync`) приходит после открытия: клиент перечитывает всё живое, что на экране (так закрывается
+  разрыв); первый `ready` после загрузки страницы клиенты пропускают (экран только что прочитан). `ready` потока
+  staff несёт `{ dashboardMinVersion }`, если задана `DASHBOARD_MIN_VERSION` (иначе `{}`): дашборд старее этой версии
+  обновляется сам; та же версия во всех ответах API заголовком `X-Dashboard-Min-Version` (CORS его отдаёт браузеру).
+- `resync` без `id` приходит и в открытый поток: подписчик раздачи этого процесса API потерял связь с Redis и
+  вернулся (события разрыва до него не дошли), клиент перечитывает всё. `id` у каждого события; переподключение с заголовком `Last-Event-ID` сначала отдаёт пропущенные события
+  (буфер 5 минут, до 500 событий), затем `ready`. Id старше буфера, неразборчивый или пропущено больше 500 → `resync`
+  вместо повтора.
+- Сердцебиение — комментарий `: hb` каждые 25 с (не запрос клиента; без него прокси и мобильные сети рвут тихое
+  соединение). Клиенты держат сторож: ни байта дольше 60 с (2,5 сердцебиения) = поток мёртв («тихий» обрыв: смена
+  сети, сон устройства), клиент рвёт его и переподключается с `Last-Event-ID`; событие окна `offline` рвёт сразу.
+- `bye { reason }`: `token_expired` — истёк access-токен (для потока проверки — истекла сессия), клиент обновляет токен
+  и переподключается; `revoked` — вход завершён (выход, завершение сессии, сброс пароля, отключение сотрудника), поток
+  закрывается сразу, без проверки по таймеру; `org_deleted` — заведение удалено, закрываются все его потоки (входы
+  не завершаются), клиент не переподключается.
+- Ошибки до открытия потока — обычные JSON-ошибки: `401`, `404 not_found` (филиал другого заведения, неизвестная или
+  истёкшая сессия проверки), `400 validation_error` (`branchId` не UUID), `429 rate_limited` с `retryAfter`.
+- Лимиты на процесс API: 5 потоков на сотрудника, 3 на гостя заведения, 50 потоков сотрудников на IP; у
+  `/events/guest` свой счёт IP: `LIVE_GUEST_IP_LIMIT` (1000, страницы заказов гостей за одним адресом оператора); у `/events/public` свои: `LIVE_PUBLIC_IP_LIMIT` (1000 на IP, мобильные операторы делят адрес) и общий потолок `LIVE_PUBLIC_MAX_STREAMS` (5000 на процесс); сверх лимита `429 rate_limited` с `retryAfter`, клиент молча повторяет через 5 минут.
+- Поток не держит транзакций и соединений с БД; после открытия ничего не читает.
+
+| Событие | Поток | `data` | Когда |
+|---|---|---|---|
+| `order.created` | staff, guest | `{ orderId, status, version, branchId }` (гостю без `branchId`) | заказ дошёл до заведения (`pending_acceptance`) |
+| `order.changed` | staff, guest | то же | любое изменение заказа после коммита: статус, курьер, состояние передачи в iiko |
+| `order.attention` | staff | `{ orderId, status, version, branchId, code }` | признак по времени: `not_picked_up`, `long_on_the_way`, `at_door` (таймеры доставки), `pos_silent` (iiko молчит о переданном заказе после второй проверки тишины) |
+| `courier.changed` | staff | `{}` | смена открыта или закрыта (бот курьера, дашборд), назначение и снятие курьера |
+| `branch.chat_bound` | staff | `{ branchId }` | чат филиала привязан командой `/bind` |
+| `org.changed` | staff | `{ resources, origin? }` | успешная мутация сотрудника (`LiveMutationInterceptor`); `origin` — заголовок `X-Live-Origin` вкладки, которая её сделала; без `origin` — изменение платформы (конец импорта меню iiko: `resources: [pos, menu]`) |
+| `content.changed` | public | `{ scopes: [menu\|config\|branches], target: qr\|client }` | кэш страниц цели (`target`) уже сброшен после изменения публичных данных |
+| `verification.changed` | verification | `{}` | контакт принят, код отправлен или попытки кончились: клиент один раз зовёт `POST /auth/customer/telegram/status` |
+
+- Публикация только после коммита: эффекты перехода заказа (`OrderTransitionService.dispatchEffects`), назначение
+  курьера, задания iiko, таймеры доставки, смены, привязка чата, ревалидация. Откат транзакции события не даёт.
+- `org.changed`: каждый мутирующий маршрут сотрудника отнесён к ресурсу (`live/live-resources.ts`; тест обходит все
+  маршруты). Ресурсы, которые видят гости (`menu`, `branches`, `venue`, `settings`, `pos`), ставят и сброс кэша страниц.
+- Канал заведения в Redis: журнал `live:log:<orgId>` (Stream, 5 минут) и раздача `live:org:<orgId>` всем процессам API;
+  отзыв входа, сброс кэшей тенанта и настроек заказа и закрытие потоков удалённого заведения (`live:ctl:*`) тоже
+  идут всем процессам.
+- Наблюдаемость: раз в 5 минут строка в лог `live streams staff=N guest=N public=N verification=N events_5m=N
+  resyncs_5m=N failed_5m=N` (на процесс).
+
 ## Тенант: адрес → id → конфиг
 
 Клиентские фронты (QR-меню, доставка) определяют заведение так:
@@ -658,7 +902,8 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
    заголовке → `404 tenant_not_found` без запроса в БД. Нет заголовка → `400 tenant_required`, неактивное
    заведение → `403 tenant_inactive`. Id не меняется при смене slug.
 3. `GET /tenant/config` (`X-Tenant-Id`, язык по `?lang=` или `Accept-Language`) → конфиг заведения.
-   `Cache-Control: public, max-age=60`, `Vary: X-Tenant-Id, Accept-Language`.
+   `Cache-Control: public, no-cache` (браузер каждый раз переспрашивает, неизменный ответ = 304 по `ETag`: свежесть
+   дают события), `Vary: X-Tenant-Id, Accept-Language`.
 
 ```json
 {
@@ -825,9 +1070,9 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 Сроки хранения: ежедневная задача BullMQ `privacy-retention` в 03:00 по Asia/Tashkent (`modules/privacy`), пакетами по
 500, идемпотентна, итог одной строкой в лог (`ORDER_QUEUES=off` её не запускает):
 - завершённые заказы старше `ORDER_PII_RETENTION_DAYS` (365 по умолчанию) обезличиваются, как выше (гость остаётся);
-- `staff_auth_event` старше 90 дней и `staff_session`, истёкшие более 7 дней назад, удаляются;
-- заявки с лендинга (`application`) старше `APPLICATION_RETENTION_DAYS` (365) удаляются;
-- журнал входов гостя и сессии гостя чистит `CustomerCleanupService` (90 дней и 7 дней).
+- `staff_auth_event` и журнал входов гостя `customer_auth_event` старше 90 дней, `staff_session` и `customer_session`,
+  истёкшие более 7 дней назад, удаляются;
+- заявки с лендинга (`application`) старше `APPLICATION_RETENTION_DAYS` (365) удаляются.
 
 Ручное удаление до запросов через интерфейс: `npm run privacy:delete-guest -- --tenant <id|slug> --phone +998…
 [--apply]` (по умолчанию пробный запуск без записи; на сервере `infra/docs/DEPLOY.md`, «Удаление данных гостя»).
@@ -1001,7 +1246,9 @@ QR-меню и сайта доставки (`REVALIDATE.md`).
 доставки вверх, по умолчанию `100`), `courierMode` (`own`, `external`, `both`; по умолчанию `own`; при `external`
 наличные и карта курьеру при доставке не принимаются), `deliveryPayment { cash, card, online }` (способы оплаты при
 доставке, все три сразу; по умолчанию только наличные), тайм-ауты и лимит активных заказов; для доставки `pickupReminderMinutes`,
-`onTheWayAlertMinutes`, `doorWaitMinutes` и ставка оплаты курьерам `courierPay` (раздел «Курьеры»). Цены, минимумы и
+`onTheWayAlertMinutes`, `doorWaitMinutes`, ставка оплаты курьерам `courierPay` (раздел «Курьеры») и очередь кухни
+`trackPreparation` (`false` по умолчанию: доставка проходит «Принят → Готовится → Готов»; при подключённом iiko
+действует как `true`, в ответе сохранённое значение, действующее отдаёт `GET /order/board`). Цены, минимумы и
 зоны доставки задаются у филиалов (раздел «Стоимость доставки»). Примерного времени доставки в API нет.
 
 `deliveryPayment`: `online: true` без подключённого провайдера (`/payment-provider`) → `400 invalid_settings`,
@@ -1151,7 +1398,7 @@ even-odd по всем её кольцам (так описываются дыр
   "attribution": null }`, если зоны нет. Цен и кодов областей нет.
 - `attribution`: подпись, которую карта показывает рядом с зоной (ODbL), если хотя бы одна часть — область из
   справочника; только нарисованные владельцем части или нет зоны → `null`.
-- `Cache-Control: public, max-age=300`, `Vary: X-Tenant-Id` (адрес один на все заведения, а поддомены одного сайта
+- `Cache-Control: public, no-cache` (переспрос с `ETag`), `Vary: X-Tenant-Id` (адрес один на все заведения, а поддомены одного сайта
   делят кэш браузера) и `ETag` (слабый, считает Express): с `If-None-Match` неизменный ответ → `304`.
 - Цвет на карте: `theme.serviceArea` из `GET /tenant/config` (по умолчанию цвет бренда заведения).
 
@@ -1535,10 +1782,11 @@ menuImportedAt, menuImportError, stopListUpdatedAt, enabledAt }`.
 ### Меню из iiko
 
 Источник только внешнее меню iiko (`/api/menu/v3/by_id`) с ценовой категорией связей; служебная позиция «Доставка»
-в меню гостя не попадает. Импорт по расписанию (`IIKO_MENU_IMPORT_MINUTES`, по умолчанию 30 минут, от 5 до 1440;
-новое значение действует после перезапуска), по кнопке, при включении и при смене меню в связях. Всё
-загружается и сопоставляется до записи, запись одной транзакцией: сбой (`menuImportError` = код ошибки) оставляет
-прошлое меню.
+в меню гостя не попадает. Импорт по кнопке, при включении, при смене меню в связях, сразу после отказа iiko по цене
+позиции заказа (`pos_rejected_price`) и страховочный раз в сутки ночью (04:00 по Ташкенту): события об изменении меню
+у iiko нет. Ночной импорт сверяет хеш внешнего меню с последним импортированным целиком и при совпадении ничего не
+пишет, фото не качает и страницы гостя не сбрасывает (меняется только `menuImportedAt`). Всё загружается и
+сопоставляется до записи, запись одной транзакцией: сбой (`menuImportError` = код ошибки) оставляет прошлое меню.
 
 - Группы iiko → категории, позиции → блюда, группы модификаторов → группы допов (минимум и максимум из iiko,
   обязательность при минимуме больше нуля). Позиция с несколькими размерами получает обязательную группу «Размер»
@@ -1618,7 +1866,8 @@ slug; ставится в iiko при включении (`/api/1/webhooks/updat
   запятую: точное название, затем без слов «улица», «ул.», «ko'chasi» и т. п., регистра, `ё` и апострофов; одна улица и
   номер дома рядом; одноимённые улицы разных городов различаются по городу в адресе), запись `iiko:street:auto`; не
   вышло: улицу выбирает оператор (`needs_street`). Справочник городов и улиц организации кэшируется на сутки.
-- **Итог**: ответ создания, `/api/1/commands/status` каждые 3 с (до минуты), вебхук `DeliveryOrderError` или опрос.
+- **Итог**: ответ создания или вебхук (`DeliveryOrderUpdate` с созданным заказом, `DeliveryOrderError` с причиной);
+  если вебхука нет, через минуту один вопрос `/api/1/commands/status` (команда ещё идёт = касса не взяла заказ, повтор).
   Создан: сразу `/api/1/deliveries/confirm`, состояние `sent`, номер iiko. Заказ подтверждается один раз: статус
   `Unconfirmed` из вебхука после этого `confirm` не повторяет (повторяет, только если подтверждение не удалось).
 - **Повторы**: нет ответа, `5xx`, `429`, касса не взяла заказ за `transportToFrontTimeout`, команда не завершилась:
@@ -1632,7 +1881,8 @@ slug; ставится в iiko при включении (`/api/1/webhooks/updat
 
 Блок `pos` в заказе панели (`GET /order`, `GET /order/:id`, ответы действий; `null` без iiko): `{ state, error,
 posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`. `deliveredPush` (курьеры Xmenu):
-`none | pending | on_way | done | failed`; `failed` = «статус в iiko не обновлён».
+`none | pending | on_way_sent | on_way | delivered_sent | done | failed`; `*_sent` = команда шага ушла в iiko и ждёт
+итога, `failed` = «статус в iiko не обновлён».
 
 | `state` | Что значит |
 |---|---|
@@ -1666,8 +1916,11 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 `iiko:street`), шаги передачи тоже (`actor: pos`, `from = to`): `iiko:sent`, `iiko:retry:<причина>`,
 `iiko:failed:<причина>`.
 
-**Статусы iiko → Xmenu** (вебхук; если он не пришёл, опрос `/api/1/deliveries/by_id` незавершённых заказов каждые
-5 минут). Исполнитель `pos`, `note: iiko:<статус>`; статус только вперёд, одно событие учитывается один раз.
+**Статусы iiko → Xmenu** приходят вебхуком. Опроса по расписанию нет: если о переданном незавершённом заказе iiko
+молчит 15 минут (с отправки или с последнего события о нём), бэкенд один раз спрашивает его статус
+(`/api/1/deliveries/by_id`); ничего нового: ещё один и последний вопрос через час. Статус, которого не было в вебхуках,
+применяется, в чат филиала уходит одна тревога «iiko не присылает статусы», и заказ проверяется дальше так же.
+Исполнитель `pos`, `note: iiko:<статус>`; статус только вперёд, одно событие учитывается один раз.
 
 | Статус iiko | В Xmenu |
 |---|---|
@@ -1688,8 +1941,9 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 `Waiting`, `OnWay`, `Delivered`): из `Waiting` `OnWay`, затем `Delivered`; из `OnWay` только `Delivered`; `Delivered`
 и `Closed`: ничего. Из других статусов (готовка, не подтверждён, отменён, неизвестен) ничего не шлётся:
 `deliveredPush: failed`, запись `iiko:delivered_push:blocked:<статус>` и одна тревога оператору, без повторов вслепую.
-Отказ iiko на шаге: запись `iiko:<статус>:failed` и тревога. Статус Xmenu не меняется; закрытие заказа остаётся
-кассе. Курьеры iiko: статусы и имя курьера из iiko (гость видит имя в
+Шаги по одному: команда шага уходит, итог даёт вебхук с новым статусом или, если его нет, один вопрос
+`commands/status` через минуту. Отказ iiko на шаге (или команда так и не завершилась): запись `iiko:<статус>:failed` и
+тревога. Статус Xmenu не меняется; закрытие заказа остаётся кассе. Курьеры iiko: статусы и имя курьера из iiko (гость видит имя в
 `courier` на «В пути», оператор в `pos.courierName`); курьерские функции Xmenu отвечают `409 pos_couriers_managed`:
 `/couriers*`, `/shifts*`, `PUT|DELETE /order/:id/courier`, `POST /order/:id/external`,
 `POST /order/:id/external-payment`, `GET /external-services`, `GET /reports/couriers`.
@@ -1824,7 +2078,9 @@ loopback или частный, и в запросе нет заголовков
 
 ## CORS
 
-`main.ts`: `enableCors({ origin: true })`, то есть сервер отражает любой `Origin`, `credentials` не включён.
+`main.ts`: `enableCors({ origin: true, exposedHeaders: [X-Dashboard-Min-Version, X-Request-Id] })`, то есть сервер
+отражает любой `Origin`, `credentials` не включён; два заголовка ответа браузер отдаёт скрипту (минимальная версия
+дашборда и id запроса).
 Почему так: авторизация только заголовком `Authorization: Bearer` (владелец) и `X-Tenant-Id` (клиент), куки бэкенд не
 ставит и не читает (`res.cookie` в коде нет). Браузер не добавляет такие заголовки сам, поэтому чужая страница не может
 действовать от имени посетителя, а публичные данные (меню, конфиг) и так открыты. Список разрешённых адресов вести

@@ -23,15 +23,26 @@ import {
 } from 'src/infra/http/request-helpers';
 import { ORDER_STATUSES, OrderStatusName } from '../domain/order-state-machine';
 import { POS_ORDER_STATES } from '../services/order-view';
-import { RejectOrderDto, SetOrderStatusDto } from '../dto/staff-order.dto';
+import {
+  ExpectedStatusDto,
+  KitchenStepDto,
+  RejectOrderDto,
+  SetOrderStatusDto,
+} from '../dto/staff-order.dto';
+import { OrderBoardDto } from '../dto/order-board.dto';
+import { OrderBoardService } from '../services/order-board.service';
 import { OrderStaffService } from '../services/order-staff.service';
 import { StaffAccess } from 'src/modules/auth/access/staff-access.decorator';
+import { fieldError } from 'src/infra/validators/validation-errors';
 
 /** Restoran paneli: kelgan buyurtmalar va ularni boshqarish. Tenant — tokendagi organization. */
 @ApiTags('Orders (staff)')
 @Controller('order')
 export class StaffOrderController {
-  constructor(private readonly staff: OrderStaffService) {}
+  constructor(
+    private readonly staff: OrderStaffService,
+    private readonly boards: OrderBoardService,
+  ) {}
 
   @StaffAccess('orders')
   @Get()
@@ -57,6 +68,13 @@ export class StaffOrderController {
     description:
       'Comma-separated states of the transfer to iiko: failed,needs_street (docs/API.md, "Передача заказа в iiko")',
   })
+  @ApiQuery({
+    name: 'finished',
+    required: false,
+    enum: ['today'],
+    description:
+      'today: only orders that reached a final status today (Asia/Tashkent), each by its own moment (finishedAt); with status, only those final statuses',
+  })
   @ApiQuery({ name: 'cursor', required: false })
   @ApiQuery({ name: 'limit', required: false })
   list(
@@ -66,9 +84,12 @@ export class StaffOrderController {
     @Query('courierId') courierId?: string,
     @Query('unassigned') unassigned?: string,
     @Query('posState') posState?: string,
+    @Query('finished') finished?: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
   ) {
+    if (finished !== undefined && finished !== 'today')
+      throw fieldError('finished', 'is_in', 'finished must be today');
     const statuses = (status ?? '')
       .split(',')
       .map((s) => s.trim())
@@ -84,9 +105,31 @@ export class StaffOrderController {
         .split(',')
         .map((s) => s.trim())
         .filter((s) => (POS_ORDER_STATES as readonly string[]).includes(s)),
+      finished,
       cursor,
       limit: limit ? Number(limit) : undefined,
     });
+  }
+
+  // Declared before :id, whose ParseUUIDPipe would refuse "board"
+  @StaffAccess('orders')
+  @Get('board')
+  @ApiOperation({
+    summary:
+      'Order board: every live order of the venue or a branch, light (no guest name, phone or history), with attention codes, the acceptance deadline and today totals',
+  })
+  @ApiOkResponse({ type: OrderBoardDto })
+  @ApiQuery({
+    name: 'branchId',
+    required: false,
+    description:
+      'One branch (another venue’s branch: 404); all branches without it',
+  })
+  board(
+    @Req() req: StaffRequest,
+    @Query('branchId', new ParseUUIDPipe({ optional: true })) branchId?: string,
+  ) {
+    return this.boards.board(requireStaffOrganizationId(req), branchId);
   }
 
   @StaffAccess('orders')
@@ -102,12 +145,17 @@ export class StaffOrderController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Qabul qilish' })
   @ApiOkResponse({ type: StaffOrderViewDto })
-  accept(@Req() req: StaffRequest, @Param('id', ParseUUIDPipe) id: string) {
+  accept(
+    @Req() req: StaffRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ExpectedStatusDto,
+  ) {
     return this.staff.act(
       requireStaffOrganizationId(req),
       id,
       { type: 'accept' },
       req.user.id,
+      dto.expectedStatus,
     );
   }
 
@@ -126,6 +174,7 @@ export class StaffOrderController {
       id,
       { type: 'reject', reason: dto.reason },
       req.user.id,
+      dto.expectedStatus,
     );
   }
 
@@ -137,12 +186,18 @@ export class StaffOrderController {
       "Keyingi bosqichga o'tkazish (tayyorlanmoqda → yo'lda/tayyor → yakunlandi)",
   })
   @ApiOkResponse({ type: StaffOrderViewDto })
-  advance(@Req() req: StaffRequest, @Param('id', ParseUUIDPipe) id: string) {
+  advance(
+    @Req() req: StaffRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: KitchenStepDto,
+  ) {
     return this.staff.act(
       requireStaffOrganizationId(req),
       id,
       { type: 'next' },
       req.user.id,
+      dto.expectedStatus,
+      dto.override,
     );
   }
 
@@ -164,6 +219,8 @@ export class StaffOrderController {
       id,
       { type: 'set', status: dto.status },
       req.user.id,
+      dto.expectedStatus,
+      dto.override,
     );
   }
 }

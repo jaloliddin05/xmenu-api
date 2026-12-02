@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import {
@@ -27,6 +27,7 @@ import { CustomerOtpService, SMS_TEXT } from './customer-otp.service';
 import { RateLimitService } from './rate-limit.service';
 import { StaffAuthEventService } from './staff-auth-event.service';
 import { StaffSessionService } from './staff-session.service';
+import { LiveEventBus } from 'src/modules/live/live-event-bus';
 
 const OTP_BRAND = 'Xmenu';
 /** Subject of invitation codes: bound to the phone, apart from sign-up and password reset codes. */
@@ -62,6 +63,7 @@ export class StaffInvitationService {
     @Inject(SMS_PROVIDER) private readonly sms: SmsProvider,
     @Inject(CUSTOMER_AUTH_CONFIG) private readonly cfg: CustomerAuthConfig,
     private readonly smsBudget: SmsBudgetService,
+    @Optional() private readonly live?: LiveEventBus,
   ) {}
 
   // ================= POST /auth/invitation/code =================
@@ -151,6 +153,8 @@ export class StaffInvitationService {
     // Reachable without an open invitation only with the fixed development code, or when the invitation
     // was cancelled or accepted meanwhile
     if (!accepted) throw new AppException('code_expired');
+    // A public route: the mutation interceptor does not see it, the owner's «Сотрудники» screen learns it here
+    await this.live?.orgChanged(accepted.organizationId, ['staff']);
 
     await this.events.log('staff_invite_accepted', ctx, {
       userId: accepted.userId,

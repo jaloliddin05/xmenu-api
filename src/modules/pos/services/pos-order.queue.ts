@@ -5,15 +5,16 @@ import {
 } from 'src/modules/order/queue/order-queue.service';
 import type { PosOrderInfo } from '../provider/pos-provider';
 
-/** How often the statuses of unfinished orders are asked when no webhook came (docs/IIKO.md) */
-export const POS_POLL_EVERY_MS = 5 * 60_000;
-/** Pause between two questions about one command (deliveries/create) */
-export const POS_CHECK_EVERY_MS = 3_000;
+/**
+ * One check of a command (deliveries/create, a delivery status) when its webhook did not come: iiko
+ * waits for the cash desk transportToFrontTimeout (8 s by default), so a command still running after a
+ * minute is not taken (docs/IIKO.md, "Ошибки и сбои").
+ */
+export const POS_COMMAND_CHECK_AFTER_MS = 60_000;
+export { POS_SILENCE_LAST_MS, POS_SILENCE_MS } from '../domain/pos-silence';
 /** Tries of one webhook order event (confirm, Telegram), the first pause 5 s, then doubled */
 export const POS_EVENT_ATTEMPTS = 5;
 const POS_EVENT_BACKOFF_MS = 5_000;
-
-const pollSchedulerId = (integrationId: string) => `pos-poll-${integrationId}`;
 
 /**
  * Follow-up jobs of the pos-orders queue (the queue itself belongs to order-core, which adds the
@@ -42,12 +43,46 @@ export class PosOrderQueue {
     );
   }
 
-  check(orderId: string, correlationId: string, polls: number) {
+  /** The result of the create command, asked once a minute later unless a webhook told it first. */
+  check(orderId: string, correlationId: string) {
     return this.add(
       'check',
-      { orderId, correlationId, polls },
-      `pos-check-${orderId}-${correlationId}-${polls}`,
-      POS_CHECK_EVERY_MS,
+      { orderId, correlationId },
+      `pos-check-${orderId}-${correlationId}`,
+      POS_COMMAND_CHECK_AFTER_MS,
+    );
+  }
+
+  /** The next delivery status step of an own courier's order (after the previous one went through). */
+  delivered(orderId: string, step: string) {
+    return this.add(
+      'delivered',
+      { orderId },
+      `pos-delivered-${orderId}-${step}`,
+    );
+  }
+
+  /** The result of one delivery status command, asked once a minute later unless a webhook told it. */
+  deliveredCheck(orderId: string, correlationId: string) {
+    return this.add(
+      'delivered-check',
+      { orderId, correlationId },
+      `pos-delivered-check-${orderId}-${correlationId}`,
+      POS_COMMAND_CHECK_AFTER_MS,
+    );
+  }
+
+  /**
+   * The status of a sent order is asked once `delay` from now (stage 1 after 15 quiet minutes, stage 2
+   * an hour later). Webhooks do not move the job: when it fires it sees the later event and is put off.
+   * `base` (the moment the quiet time counts from) makes the id: the same wait queued twice is one job.
+   */
+  silence(orderId: string, stage: 1 | 2, delay: number, base: number) {
+    return this.add(
+      'silence',
+      { orderId, stage },
+      `pos-silence-${orderId}-${stage}-${base}`,
+      Math.max(0, delay),
     );
   }
 
@@ -74,19 +109,17 @@ export class PosOrderQueue {
     return true;
   }
 
-  async schedulePoll(integrationId: string): Promise<void> {
-    if (!this.enabled) return;
-    await this.queues.posOrderQueue.upsertJobScheduler(
-      pollSchedulerId(integrationId),
-      { every: POS_POLL_EVERY_MS },
-      { name: 'poll', data: { integrationId } },
+  /**
+   * The status poll of an integration every 5 minutes is gone (wave 20R2): its schedulers left in Redis
+   * by an older version are removed at start.
+   */
+  async removeLegacyPollSchedulers(): Promise<number> {
+    if (!this.enabled) return 0;
+    const q = this.queues.posOrderQueue;
+    const legacy = (await q.getJobSchedulers()).filter((s) =>
+      s.key.startsWith('pos-poll-'),
     );
-  }
-
-  async unschedulePoll(integrationId: string): Promise<void> {
-    if (!this.enabled) return;
-    await this.queues.posOrderQueue.removeJobScheduler(
-      pollSchedulerId(integrationId),
-    );
+    for (const s of legacy) await q.removeJobScheduler(s.key);
+    return legacy.length;
   }
 }

@@ -86,6 +86,7 @@ describe('OrganizationService.delete', () => {
     };
     const tenants = { invalidate: jest.fn() };
     const posSync = { unschedule: jest.fn(async () => undefined) };
+    const live = { closeOrg: jest.fn(async () => undefined) };
     const service = new OrganizationService(
       db as any,
       {} as any,
@@ -93,12 +94,15 @@ describe('OrganizationService.delete', () => {
       tenants as any,
       {} as any,
       posSync as any,
+      live as any,
     );
-    return { tx, tenants, posSync, service };
+    return { tx, tenants, posSync, live, service };
   }
 
   it('refuses with has_active_orders while an order is unfinished and keeps the iiko schedule', async () => {
-    const { tx, tenants, posSync, service } = setup(2, { id: 'pos-1' });
+    const { tx, tenants, posSync, live, service } = setup(2, {
+      id: 'pos-1',
+    });
 
     await expect(service.delete('org-1', 'org-1')).rejects.toMatchObject({
       code: 'has_active_orders',
@@ -120,6 +124,7 @@ describe('OrganizationService.delete', () => {
     expect(tx.organization.delete).not.toHaveBeenCalled();
     expect(tenants.invalidate).not.toHaveBeenCalled();
     expect(posSync.unschedule).not.toHaveBeenCalled();
+    expect(live.closeOrg).not.toHaveBeenCalled();
   });
 
   it('deletes after locking the row and then removes the iiko schedulers of the venue', async () => {
@@ -133,6 +138,18 @@ describe('OrganizationService.delete', () => {
     });
     expect(tenants.invalidate).toHaveBeenCalledWith('org-1');
     expect(posSync.unschedule).toHaveBeenCalledWith('pos-1');
+  });
+
+  it('closes the open event streams of the venue after the commit', async () => {
+    const { tx, live, service } = setup(0, null);
+    tx.organization.delete.mockImplementation(async () => {
+      expect(live.closeOrg).not.toHaveBeenCalled();
+      return { id: 'org-1' };
+    });
+
+    await service.delete('org-1', 'org-1');
+
+    expect(live.closeOrg).toHaveBeenCalledWith('org-1');
   });
 
   it('a venue without iiko has nothing to unschedule', async () => {

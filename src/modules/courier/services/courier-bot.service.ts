@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { courier } from '@prisma/client';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import {
@@ -36,6 +36,7 @@ import {
   doorPaymentMethods,
 } from 'src/modules/order/domain/delivery-payment';
 import { CourierShiftService } from './courier-shift.service';
+import { LiveEventBus } from 'src/modules/live/live-event-bus';
 
 /** The parts of a Telegram update the courier bot reads. */
 export interface CourierBotUpdate {
@@ -96,6 +97,7 @@ export class CourierBotService {
     private readonly shifts: CourierShiftService,
     private readonly cards: CourierCardService,
     private readonly settings: OrderSettingsService,
+    @Optional() private readonly live?: LiveEventBus,
   ) {}
 
   /** true: the update was the courier's and is handled. */
@@ -224,6 +226,12 @@ export class CourierBotService {
       return true;
     });
     if (!linked) return this.reply(bot, chatId, t.inviteInvalid);
+    // The dashboard shows the courier as linked (docs/API.md, "События (SSE)")
+    await this.live?.publish(bot.organizationId, {
+      type: 'courier.changed',
+      data: {},
+      to: ['staff'],
+    });
     await this.reply(
       bot,
       chatId,

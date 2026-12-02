@@ -12,6 +12,7 @@ import {
   PaymeStore,
   PaymeTx,
 } from '../domain/payme-protocol';
+import { LiveOrderNotifier } from 'src/modules/live/live-order-notifier';
 import { lockOrder } from './order-lock';
 
 const toTx = (p: order_payment): PaymeTx => ({
@@ -32,6 +33,7 @@ export class PrismaPaymeStore implements PaymeStore {
     private readonly prisma: PrismaService,
     private readonly transitions: OrderTransitionService,
     private readonly organizationId: string,
+    private readonly live?: LiveOrderNotifier,
   ) {}
 
   private get scope() {
@@ -176,7 +178,7 @@ export class PrismaPaymeStore implements PaymeStore {
                 note: reason === 4 ? 'expired' : 'cancelled',
               })
             : null;
-        return { payment, transition };
+        return { payment, transition, refunded: false };
       }
 
       if (p.provider_state === 2) {
@@ -212,10 +214,10 @@ export class PrismaPaymeStore implements PaymeStore {
           where: { id: t.orderId },
           data: { payment_status: 'refunded' },
         });
-        return { payment, transition };
+        return { payment, transition, refunded: true };
       }
 
-      return { payment: p, transition: null }; // allaqachon bekor
+      return { payment: p, transition: null, refunded: false }; // allaqachon bekor
     });
 
     if (done.transition)
@@ -223,6 +225,8 @@ export class PrismaPaymeStore implements PaymeStore {
         done.transition.order,
         done.transition.effects,
       );
+    // payment_status = refunded changes without a new status (or after the version the event carried)
+    if (done.refunded) await this.live?.changed(t.orderId);
     return toTx(done.payment);
   }
 

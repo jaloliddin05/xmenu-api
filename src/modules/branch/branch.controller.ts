@@ -12,6 +12,7 @@ import { CurrentTenant } from '../tenant/current-tenant.decorator';
 import type { Tenant } from '../tenant/tenant.service';
 import { BranchViewDto } from './dto/branch-view.dto';
 import { BranchService, BranchView } from './services/branch.service';
+import { LIVE_PUBLIC_CACHE_CONTROL } from 'src/infra/http/cache-control';
 
 /** Mijoz ilovasi uchun filiallar. Ommaviy: token talab qilinmaydi, tenant — X-Tenant-Id. */
 @ApiTags('Branches (customer)')
@@ -31,8 +32,8 @@ export class BranchController {
     summary: 'Faol filiallar (hours/isOpen/opensAt serverda hisoblanadi)',
   })
   @ApiOkResponse({ type: [BranchViewDto] })
-  // isOpen vaqtga bog'liq — qisqa kesh. Vary: javob tenant va tilga qarab farq qiladi.
-  @Header('Cache-Control', 'public, max-age=30')
+  // Fresh through live events (and isOpen depends on time): the browser asks again each time. Vary: tenant and language.
+  @Header('Cache-Control', LIVE_PUBLIC_CACHE_CONTROL)
   @Header('Vary', 'X-Tenant-Id, Accept-Language')
   list(
     @CurrentTenant() tenant: Tenant,

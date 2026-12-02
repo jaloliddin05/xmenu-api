@@ -570,7 +570,7 @@ export class PosIntegrationService {
   /**
    * Enabling: every step done and every check green, otherwise 409 pos_setup_incomplete with the
    * list. Then the menu is imported with the confirmed pairs, the webhook set in iiko (a new random
-   * authToken; the database keeps its hash), the stop list fetched and the menu import scheduled (IIKO_MENU_IMPORT_MINUTES).
+   * authToken; the database keeps its hash), the stop list fetched and the nightly menu import scheduled (pos-sync.queue.ts).
    */
   async enable(orgId: string, matches: PosMatchDto[] = []) {
     this.assertConfigured();
@@ -740,6 +740,8 @@ export class PosIntegrationService {
               checked_at: null,
               alert: null,
               alert_at: null,
+              // the menu links are gone: the next import writes everything again
+              menu_hash: null,
             },
           });
         },

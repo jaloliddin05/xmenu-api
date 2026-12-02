@@ -564,6 +564,9 @@ model organization_order_settings {
   pickup_reminder_minutes    Int
   on_the_way_alert_minutes   Int
   door_wait_minutes          Int
+  // Kitchen queue: deliveries pass "preparing" (accepted -> preparing -> ready); counted as true while iiko is
+  // connected (order/domain/kitchen.ts). Pickup always has the step
+  track_preparation          Boolean @default(false)
   // Courier pay per delivery plus per started kilometre (straight line) over the included distance.
   // All three null: no pay is accrued. A courier may have an own rate (courier.pay_*).
   courier_pay_per_delivery   Int?
@@ -665,6 +668,7 @@ model organization {
 
   // Owner and operators (organization-member.prisma); the owner is the row with role = owner
   members      organization_member[]
+  push_subscriptions staff_push_subscription[]
   couriers     courier[]
   courier_shifts courier_shift[]
 
@@ -998,6 +1002,7 @@ model user {
   // The venue this staff user works in, with the role (one venue per user for now)
   membership   organization_member?
   sessions     staff_session[]
+  push_subscriptions staff_push_subscription[]
   avatar_id    String?      @unique
   avatar       file?        @relation(fields: [avatar_id], references: [id])
 }
@@ -1170,6 +1175,9 @@ model pos_integration {
   delivery_size_id  String?
 
   courier_mode      PosCourierMode   @default(xmenu)
+  // sha256 of the last imported external menu (with its language and price category): the nightly import of an
+  // unchanged menu writes nothing
+  menu_hash         String?
   // Language the iiko names are written to (the venue default language when the menu was first imported)
   source_lang       String?
 
@@ -1297,8 +1305,12 @@ enum PosOrderState {
 enum PosDeliveredPush {
   none
   pending
+  // The OnWay command is sent; its webhook or the one check of the command (60 s) ends the step
+  on_way_sent
   // OnWay is accepted, Delivered is next
   on_way
+  // The Delivered command is sent, as above
+  delivered_sent
   done
   failed
 }
@@ -1321,8 +1333,10 @@ model pos_order {
   error          String?
   // Order number in iiko (from iiko, or typed by the operator after entering it by hand)
   pos_number     String?
-  // Last iiko DeliveryStatus seen (webhook or poll)
+  // Last iiko DeliveryStatus seen (webhook or check)
   pos_status     String?
+  // Last webhook event about this order: the check after 15 minutes of silence counts from it
+  pos_event_at   DateTime?
   // iiko street id and house for a "legacy" address, picked by the operator
   street_id      String?
   house          String?
@@ -1382,4 +1396,30 @@ model delivery_area_part {
 enum DeliveryAreaSource {
   region
   custom
+}
+// Web push subscription of a staff member's browser (docs/API.md, "Web push сотрудникам"). One row per push
+// endpoint: the browser that subscribes again (or another staff member signing in on it) takes the row over.
+// Removed on sign-out (by the dashboard), on 404/410 from the push service, on a password reset, when the staff
+// member is disabled, and with the user or the venue.
+model staff_push_subscription {
+  id              String       @id @default(uuid())
+  user_id         String
+  user            user         @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  organization_id String
+  organization    organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
+  // The push service URL of the browser (Google, Mozilla, Apple); it is the subscription's identity
+  endpoint        String       @unique
+  // Keys of the browser for the payload encryption (base64url)
+  p256dh          String
+  auth            String
+  user_agent      String?
+  created_at      DateTime     @default(now())
+  last_success_at DateTime?
+  // Failed sends in a row (not 404/410: those remove the row)
+  failure_count   Int          @default(0)
+  // Branches whose orders this device gets (ids of the venue's branches, no foreign key); empty = all branches
+  branch_ids      String[]     @default([])
+
+  @@index([organization_id])
+  @@index([user_id])
 }

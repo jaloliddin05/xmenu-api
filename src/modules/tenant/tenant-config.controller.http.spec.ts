@@ -295,7 +295,7 @@ describe('GET /tenant/config', () => {
         deliveryZones: [ZONE],
       },
     });
-    expect(res.headers['cache-control']).toBe('public, max-age=60');
+    expect(res.headers['cache-control']).toBe('public, no-cache');
     expect(res.headers['vary']).toBe('X-Tenant-Id, Accept-Language');
   });
 

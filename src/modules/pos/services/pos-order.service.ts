@@ -1,5 +1,5 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
-import { Prisma, type PosDeliveredPush } from '@prisma/client';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { AppException } from 'src/infra/errors/app-exception';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import {
@@ -33,14 +33,31 @@ import type {
 } from '../provider/pos-provider';
 import { PosAlertService } from './pos-alert.service';
 import { PosKeyring } from './pos-keyring';
-import { PosOrderQueue } from './pos-order.queue';
+import { POS_SILENCE_MS, PosOrderQueue } from './pos-order.queue';
+import { PosSyncQueue } from './pos-sync.queue';
+import { errorMessage } from 'src/infra/helper/error-text';
 import { PosStreetsCache } from './pos-streets.cache';
 
-/** Questions about one deliveries/create command before the attempt counts as failed (~1 minute) */
-export const POS_CHECK_POLLS = 20;
-/** Questions about a delivery status command (OnWay, Delivered) and the pause between them */
-const STATUS_COMMAND_POLLS = 10;
-const STATUS_COMMAND_EVERY_MS = 2_000;
+/**
+ * The two delivery status steps of an own courier's order: claimed from `from` to `sent` before the
+ * command goes, ended by its webhook or by one check of the command (`to` or failed).
+ */
+const DELIVERED_STEPS = {
+  OnWay: { from: 'pending', sent: 'on_way_sent', to: 'on_way' },
+  Delivered: { from: 'on_way', sent: 'delivered_sent', to: 'done' },
+} as const;
+type DeliveredStepName = keyof typeof DELIVERED_STEPS;
+type SentStep = (typeof DELIVERED_STEPS)[DeliveredStepName]['sent'];
+const STEP_OF: Record<SentStep, DeliveredStepName> = {
+  on_way_sent: 'OnWay',
+  delivered_sent: 'Delivered',
+};
+/** iiko statuses that show a sent step went through */
+const STEP_REACHED: Record<DeliveredStepName, readonly string[]> = {
+  OnWay: ['OnWay', 'Delivered', 'Closed'],
+  Delivered: ['Delivered', 'Closed'],
+};
+const isSentStep = (v: string): v is SentStep => v in STEP_OF;
 
 const ROW_INCLUDE = {
   integration: { include: { payment_links: true } },
@@ -79,8 +96,6 @@ const CHECK_OF: Partial<Record<PosOrderReason, PosCheck['key']>> = {
 @Injectable()
 export class PosOrderService {
   private readonly logger = new Logger('PosOrder');
-  /** Waiting between status command questions; tests make it instant */
-  sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
   constructor(
     private readonly prisma: PrismaService,
@@ -91,6 +106,7 @@ export class PosOrderService {
     private readonly queue: PosOrderQueue,
     private readonly alerts: PosAlertService,
     private readonly streetsCache: PosStreetsCache,
+    @Optional() private readonly sync?: PosSyncQueue,
   ) {}
 
   private load(orderId: string): Promise<PosOrderRow | null> {
@@ -174,15 +190,13 @@ export class PosOrderService {
         creationFailure(created.info.errorCode),
         attempt,
       );
-    await this.queue.check(orderId, created.correlationId, 0);
+    // The result comes by webhook (DeliveryOrderUpdate or DeliveryOrderError); the command is asked once
+    // a minute later only if it did not
+    await this.queue.check(orderId, created.correlationId);
   }
 
-  /** The result of the create command (job `check`). */
-  async check(
-    orderId: string,
-    correlationId: string,
-    polls: number,
-  ): Promise<void> {
+  /** The result of the create command, when no webhook told it within a minute (job `check`). */
+  async check(orderId: string, correlationId: string): Promise<void> {
     const row = await this.load(orderId);
     if (!row || row.state !== 'sending' || row.correlation_id !== correlationId)
       return;
@@ -200,16 +214,14 @@ export class PosOrderService {
     } catch (e) {
       return this.fail(row, where, callFailure(codeOf(e)), row.attempts);
     }
-    if (state.state === 'in_progress') {
-      if (polls + 1 < POS_CHECK_POLLS)
-        return this.queue.check(orderId, correlationId, polls + 1);
+    if (state.state === 'in_progress')
+      // A minute is far past the wait for the cash desk: the order was not taken, the attempt is repeated
       return this.fail(
         row,
         where,
         { reason: 'pos_not_taken', retry: true },
         row.attempts,
       );
-    }
     // The order itself tells how its creation ended and why it failed
     const info = await this.provider
       .orders(cred, orgId, [orderId])
@@ -239,7 +251,7 @@ export class PosOrderService {
   }
 
   /**
-   * A webhook or a poll reported how the creation of an order being sent ended (DeliveryOrderError,
+   * A webhook or a check reported how the creation of an order being sent ended (DeliveryOrderError,
    * DeliveryOrderUpdate with creationStatus). Returns false when the order was not being sent.
    */
   async creationReported(info: PosOrderInfo): Promise<boolean> {
@@ -383,6 +395,14 @@ export class PosOrderService {
     });
     if (!done.count) return;
     await this.journal(row.order_id, row.order.status, 'iiko:sent');
+    // iiko reports statuses by webhook; if it stays quiet about the order, its status is asked once
+    await this.queue
+      .silence(row.order_id, 1, POS_SILENCE_MS, Date.now())
+      .catch((e: unknown) =>
+        this.logger.warn(
+          `silence check of order ${row.order.number} not queued: ${errorMessage(e)}`,
+        ),
+      );
     await this.confirm(row);
     // The operator heard about a failure: tell that it went through after all
     if (row.alerted)
@@ -466,6 +486,24 @@ export class PosOrderService {
       });
     }
     await this.integrationProblem(row, failure.reason);
+    await this.refreshFromPos(row.integration_id, failure.reason);
+  }
+
+  /**
+   * iiko refused the order over a price or the stop list: the menu (or the stop list) in Xmenu is behind the cash
+   * desk, so it is fetched now instead of on a timer; the next guest sees the cash desk's prices.
+   */
+  private async refreshFromPos(integrationId: string, reason: PosOrderReason) {
+    try {
+      if (reason === 'pos_rejected_price')
+        await this.sync?.enqueue('menu', integrationId);
+      if (reason === 'pos_rejected_stop_list')
+        await this.sync?.enqueue('stop-list', integrationId);
+    } catch (e) {
+      this.logger.warn(
+        `refresh of integration ${integrationId} after ${reason} not queued: ${errorMessage(e)}`,
+      );
+    }
   }
 
   /**
@@ -704,9 +742,11 @@ export class PosOrderService {
    * An own courier delivered an order iiko has: iiko gets "on the way", then "delivered"; closing the
    * order stays with the cash desk. iiko moves only between neighbouring statuses (Waiting, OnWay,
    * Delivered), so the status iiko has now is read first (domain/delivered-push.ts): from a status
-   * iiko would refuse nothing is sent (audit W15-06). A refused or impossible step marks "status in
-   * iiko not updated" (delivered_push failed), goes to the journal and alerts the operator once; no
-   * blind retries. The Xmenu status stays.
+   * iiko would refuse nothing is sent (audit W15-06). One step per job `delivered`: the step is
+   * claimed, its command sent, and the webhook of the new status or one check of the command a minute
+   * later ends it (`deliveredReported`, `deliveredCheck`); the next step is a new job. A refused or
+   * impossible step marks "status in iiko not updated" (delivered_push failed), goes to the journal and
+   * alerts the operator once; no blind retries. The Xmenu status stays.
    */
   async delivered(orderId: string): Promise<void> {
     const row = await this.load(orderId);
@@ -740,13 +780,7 @@ export class PosOrderService {
       await this.alert(row, { kind: 'delivered_push_failed' });
       return;
     }
-    const steps = (
-      [
-        { status: 'OnWay', from: 'pending', to: 'on_way' },
-        { status: 'Delivered', from: 'on_way', to: 'done' },
-      ] as const
-    ).filter((step) => plan.includes(step.status));
-    if (!steps.length) {
+    if (!plan.length) {
       // iiko is already past "delivered": nothing to send
       await this.prisma.pos_order.updateMany({
         where: { id: row.id, delivered_push: row.delivered_push },
@@ -754,63 +788,89 @@ export class PosOrderService {
       });
       return;
     }
-    let at: PosDeliveredPush = row.delivered_push;
-    for (const step of steps) {
-      // iiko is on its way already: the Delivered step starts from "on_way"
-      if (at !== step.from) {
-        await this.prisma.pos_order.updateMany({
-          where: { id: row.id, delivered_push: at },
-          data: { delivered_push: step.from },
-        });
-        at = step.from;
-      }
-      let ok = false;
-      try {
-        const cid = await this.provider.setDeliveryStatus(
-          cred,
-          orgId,
-          orderId,
-          step.status,
-        );
-        ok = await this.commandDone(cred, orgId, cid);
-      } catch (e) {
-        this.logger.warn(
-          `${step.status} of order ${row.order.number} failed: ${iikoErrorText(e)}`,
-        );
-      }
-      if (!ok) {
-        await this.prisma.pos_order.updateMany({
-          where: { id: row.id, delivered_push: step.from },
-          data: { delivered_push: 'failed' },
-        });
-        await this.journal(
-          orderId,
-          row.order.status,
-          `iiko:${step.status}:failed`,
-        );
-        await this.alert(row, { kind: 'delivered_push_failed' });
-        return;
-      }
-      await this.prisma.pos_order.updateMany({
-        where: { id: row.id, delivered_push: step.from },
-        data: { delivered_push: step.to },
-      });
-      await this.journal(orderId, row.order.status, `iiko:${step.status}`);
-      at = step.to;
+    // iiko is on its way already: the Delivered step is the first one
+    const name = plan[0];
+    const step = DELIVERED_STEPS[name];
+    const claimed = await this.prisma.pos_order.updateMany({
+      where: { id: row.id, delivered_push: row.delivered_push },
+      data: { delivered_push: step.sent },
+    });
+    if (!claimed.count) return;
+    let correlationId: string;
+    try {
+      correlationId = await this.provider.setDeliveryStatus(
+        cred,
+        orgId,
+        orderId,
+        name,
+      );
+    } catch (e) {
+      this.logger.warn(
+        `${name} of order ${row.order.number} failed: ${iikoErrorText(e)}`,
+      );
+      return this.stepFailed(row, step.sent);
     }
+    await this.prisma.pos_order.updateMany({
+      where: { id: row.id, delivered_push: step.sent },
+      data: { correlation_id: correlationId },
+    });
+    await this.queue.deliveredCheck(orderId, correlationId);
   }
 
-  private async commandDone(
-    cred: ReturnType<PosKeyring['credentials']>,
-    orgId: string,
-    correlationId: string,
-  ): Promise<boolean> {
-    for (let i = 0; i < STATUS_COMMAND_POLLS; i++) {
-      const st = await this.provider.commandStatus(cred, orgId, correlationId);
-      if (st.state === 'success') return true;
-      if (st.state !== 'in_progress') return false;
-      await this.sleep(STATUS_COMMAND_EVERY_MS);
+  /** The webhook reported the status of an order whose delivery status step is on its way to iiko. */
+  async deliveredReported(orderId: string, status: string): Promise<void> {
+    const row = await this.load(orderId);
+    if (!row || !isSentStep(row.delivered_push)) return;
+    if (STEP_REACHED[STEP_OF[row.delivered_push]].includes(status))
+      await this.stepDone(row, row.delivered_push);
+  }
+
+  /** No webhook ended the step within a minute: its command is asked once (job `delivered-check`). */
+  async deliveredCheck(orderId: string, correlationId: string): Promise<void> {
+    const row = await this.load(orderId);
+    if (!row || row.correlation_id !== correlationId) return;
+    if (!isSentStep(row.delivered_push)) return;
+    const sent = row.delivered_push;
+    let ok = false;
+    try {
+      const st = await this.provider.commandStatus(
+        this.keyring.credentials(row.integration),
+        row.integration.external_org_id!,
+        correlationId,
+      );
+      ok = st.state === 'success';
+    } catch (e) {
+      this.logger.warn(
+        `${STEP_OF[sent]} of order ${row.order.number} not checked: ${iikoErrorText(e)}`,
+      );
     }
-    return false;
+    if (ok) await this.stepDone(row, sent);
+    else await this.stepFailed(row, sent);
+  }
+
+  private async stepDone(row: PosOrderRow, sent: SentStep): Promise<void> {
+    const name = STEP_OF[sent];
+    const step = DELIVERED_STEPS[name];
+    const moved = await this.prisma.pos_order.updateMany({
+      where: { id: row.id, delivered_push: sent },
+      data: { delivered_push: step.to },
+    });
+    if (!moved.count) return; // the webhook and the check both told it: once is enough
+    await this.journal(row.order_id, row.order.status, `iiko:${name}`);
+    if (step.to === 'on_way') await this.queue.delivered(row.order_id, step.to);
+  }
+
+  private async stepFailed(row: PosOrderRow, sent: SentStep): Promise<void> {
+    const moved = await this.prisma.pos_order.updateMany({
+      where: { id: row.id, delivered_push: sent },
+      data: { delivered_push: 'failed' },
+    });
+    if (!moved.count) return;
+    await this.journal(
+      row.order_id,
+      row.order.status,
+      `iiko:${STEP_OF[sent]}:failed`,
+    );
+    await this.alert(row, { kind: 'delivered_push_failed' });
   }
 }

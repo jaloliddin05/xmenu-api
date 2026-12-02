@@ -1,8 +1,9 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type Redis from 'ioredis';
 import { REDIS } from 'src/infra/redis/redis.module';
 import { errorMessage } from 'src/infra/helper/error-text';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
+import { LiveEventBus } from 'src/modules/live/live-event-bus';
 import { OpsNotifierService } from 'src/modules/order/notifications/ops-notifier.service';
 import { RestaurantNotifierService } from 'src/modules/order/notifications/restaurant-notifier.service';
 import { IikoApiClient } from '../iiko/iiko-api.client';
@@ -35,7 +36,13 @@ export class PosAlertService {
     private readonly ops: OpsNotifierService,
     @Inject(REDIS) private readonly redis: Redis,
     private readonly api: IikoApiClient,
+    @Optional() private readonly live?: LiveEventBus,
   ) {}
+
+  /** The iiko screen shows the status and the banner when they change, without a timer (docs/API.md, "События (SSE)"). */
+  private async changed(organizationId: string) {
+    await this.live?.orgChanged(organizationId, ['pos']);
+  }
 
   async raise(
     integration: { id: string; organization_id: string },
@@ -49,6 +56,7 @@ export class PosAlertService {
       data: { alert, alert_at: new Date() },
     });
     if (!marked.count) return;
+    await this.changed(integration.organization_id);
     try {
       if (alert === 'key_revoked')
         await this.restaurant.alertPosReconnect(integration.organization_id);
@@ -77,6 +85,7 @@ export class PosAlertService {
       data: { status: 'needs_reconnect' },
     });
     if (moved.count) {
+      await this.changed(integration.organization_id);
       try {
         await this.ops.alert(
           `iiko: iiko rejected the key of venue ${integration.organization_id} (integration ${integration.id}): the venue is asked to reconnect; if its key is right, check the iiko application credentials of the platform`,
@@ -90,10 +99,16 @@ export class PosAlertService {
 
   /** The episode is over (the menu imported, a new key entered). */
   async clear(integrationId: string, alert: PosIntegrationAlert) {
-    await this.prisma.pos_integration.updateMany({
+    const cleared = await this.prisma.pos_integration.updateMany({
       where: { id: integrationId, alert },
       data: { alert: null, alert_at: null },
     });
+    if (!cleared.count) return;
+    const row = await this.prisma.pos_integration.findUnique({
+      where: { id: integrationId },
+      select: { organization_id: true },
+    });
+    if (row) await this.changed(row.organization_id);
   }
 
   /**
@@ -113,10 +128,15 @@ export class PosAlertService {
       .filter(([, at]) => Number(at) >= since)
       .map(([id]) => id);
     if (ids.length < 2) return false;
+    const back = await this.prisma.pos_integration.findMany({
+      where: { id: { in: ids }, status: 'needs_reconnect' },
+      select: { organization_id: true },
+    });
     await this.prisma.pos_integration.updateMany({
       where: { id: { in: ids }, status: 'needs_reconnect' },
       data: { status: 'active', alert: null, alert_at: null },
     });
+    for (const { organization_id } of back) await this.changed(organization_id);
     await this.platform(
       `iiko rejected the keys of ${ids.length} venues within ${KEY_REJECTED_WINDOW_SECONDS / 60} minutes: check the iiko application credentials of the platform`,
     );

@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   OnModuleDestroy,
+  Optional,
   OnModuleInit,
 } from '@nestjs/common';
 import { Job, Worker } from 'bullmq';
@@ -11,6 +12,7 @@ import { bullConnection } from 'src/infra/redis/bull-connection';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import { OpsNotifierService } from 'src/modules/order/notifications/ops-notifier.service';
 import { REFUND_QUEUE } from 'src/modules/order/queue/order-queue.service';
+import { LiveOrderNotifier } from 'src/modules/live/live-order-notifier';
 import { clickReversePayment } from './click-api';
 import { PaymentConfigService } from './payment-config.service';
 
@@ -35,6 +37,7 @@ export class RefundProcessor implements OnModuleInit, OnModuleDestroy {
     private readonly configs: PaymentConfigService,
     private readonly ops: OpsNotifierService,
     private readonly guest: CustomerNotifierService,
+    @Optional() private readonly live?: LiveOrderNotifier,
   ) {}
 
   onModuleInit() {
@@ -102,6 +105,8 @@ export class RefundProcessor implements OnModuleInit, OnModuleDestroy {
       where: { id: order.id },
       data: { payment_status: 'refunded' },
     });
+    // The board and the guest see the payment status (docs/API.md, "События (SSE)")
+    await this.live?.changed(order.id);
     // The refund is done: a failed notification must not retry it (the order is no longer refund_pending)
     try {
       await this.guest.notifyRefunded(order.id);

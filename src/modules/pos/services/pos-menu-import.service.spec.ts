@@ -415,4 +415,64 @@ describe('PosMenuImportService', () => {
     });
     expect(db.data.pos_menu_link).toEqual([]);
   });
+  describe('the nightly import of an unchanged menu', () => {
+    const tx = () => jest.spyOn(db, '$transaction');
+
+    it('writes nothing, fetches no picture and refreshes no guest page; only the import time moves', async () => {
+      await firstImport();
+      const hash = row.menu_hash;
+      expect(hash).toMatch(/^[0-9a-f]{64}$/);
+      const before = JSON.stringify(myProducts());
+      row.menu_imported_at = new Date(0);
+      revalidate.addRevalidationJob.mockClear();
+      images.fetch.mockClear();
+      const writes = tx();
+
+      await service.import(row, { skipUnchanged: true });
+      expect(writes).not.toHaveBeenCalled();
+      expect(images.fetch).not.toHaveBeenCalled();
+      expect(revalidate.addRevalidationJob).not.toHaveBeenCalled();
+      expect(JSON.stringify(myProducts())).toBe(before);
+      expect(row.menu_imported_at.getTime()).toBeGreaterThan(0);
+      expect(row.menu_hash).toBe(hash);
+    });
+
+    it('a changed menu is imported in full, the night too', async () => {
+      await firstImport();
+      const hash = row.menu_hash;
+      menu.items[1] = { ...menu.items[1], price: 61000 };
+      revalidate.addRevalidationJob.mockClear();
+      const writes = tx();
+      await service.import(row, { skipUnchanged: true });
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(revalidate.addRevalidationJob).toHaveBeenCalledTimes(1);
+      expect(row.menu_hash).not.toBe(hash);
+    });
+
+    it('the button and a price refusal import the same menu in full', async () => {
+      await firstImport();
+      const writes = tx();
+      await service.import(row);
+      expect(writes).toHaveBeenCalledTimes(1);
+    });
+
+    it('a picture that failed: the menu does not count as imported in full, the next night writes again', async () => {
+      images.fetch.mockRejectedValueOnce(new Error('timeout'));
+      await firstImport();
+      expect(row.menu_hash).toBeNull();
+      const writes = tx();
+      await service.import(row, { skipUnchanged: true });
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(row.menu_hash).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it('a past import error ends when the night finds the menu as it was', async () => {
+      await firstImport();
+      row.status = 'active';
+      row.menu_import_error = 'pos_unavailable';
+      await service.import(row, { skipUnchanged: true });
+      expect(row.menu_import_error).toBeNull();
+      expect(alerts.clear).toHaveBeenCalledWith(row.id, 'menu_import_failed');
+    });
+  });
 });
