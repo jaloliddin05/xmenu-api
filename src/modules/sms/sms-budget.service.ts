@@ -182,6 +182,7 @@ export class BudgetedSmsProvider implements SmsProvider {
         (await this.provider.send(phone, text, {
           messageId: ref.id,
           idempotencyKey: ref.idempotencyKey,
+          otp: opts.otp,
         })) || {};
       if (ref.recorded)
         await this.log!.accepted(ref.id, result).catch((e: unknown) =>

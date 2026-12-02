@@ -14,7 +14,7 @@ export interface SmsDayCounts {
 
 /** Counters of the last 24 hours per purpose from sms_message rows (`status` per row). */
 export function countSmsDay(
-  rows: { purpose: SmsPurpose; status: string; _count: { _all: number } }[],
+  rows: { purpose: string; status: string; _count: { _all: number } }[],
 ): Record<SmsPurpose, SmsDayCounts> {
   const out = Object.fromEntries(
     SMS_PURPOSES.map((p) => [
@@ -23,7 +23,8 @@ export function countSmsDay(
     ]),
   ) as Record<SmsPurpose, SmsDayCounts>;
   for (const r of rows) {
-    const c = out[r.purpose];
+    // Rows of purposes that no longer send (the enum in the database keeps them) are not counted
+    const c = out[r.purpose as SmsPurpose];
     if (!c) continue;
     const n = r._count._all;
     if (r.status === 'FAILED') c.failed += n;
@@ -44,7 +45,7 @@ export function smsDayLine(counts: Record<SmsPurpose, SmsDayCounts>): string {
 
 /**
  * Once a day (sms-daily.queue.ts): one log line with the SMS of the last 24 hours per purpose, and with
- * smsxabarnoma the balance (an ops alert below SMS_BALANCE_ALERT_THRESHOLD). The only scheduled balance call: the
+ * devsms the balance (an ops alert below SMS_BALANCE_ALERT_THRESHOLD). The only scheduled balance call: the
  * send path reads it again only on a payment refusal (SmsAlertService).
  */
 @Injectable()
@@ -63,6 +64,6 @@ export class SmsDailyService {
       _count: { _all: true },
     });
     this.logger.log(smsDayLine(countSmsDay(rows)));
-    if (provider === 'smsxabarnoma') await this.alerts.checkBalance();
+    if (provider === 'devsms') await this.alerts.checkBalance();
   }
 }

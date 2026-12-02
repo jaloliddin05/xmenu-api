@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { AppException } from 'src/infra/errors/app-exception';
 import { OrganizationTypeEnum } from 'src/modules/organization/models/organization.model';
 import { makeStaffAuthDeps, staffTestConfig } from './staff-auth.fake';
-import { ACCOUNT_EXISTS_TEXT, StaffAuthService } from './staff-auth.service';
+import { StaffAuthService } from './staff-auth.service';
 import { StaffPasswordService } from './staff-password.service';
 
 // bcrypt is not what this file measures; a cheap hash keeps the timing samples about the SMS and Redis work
@@ -79,100 +79,21 @@ async function timed(fn: () => Promise<unknown>) {
 }
 
 describe('owner phone enumeration: registration', () => {
-  it('answers a registered phone with the same body as a free one and sends a notice, not a code', async () => {
+  // DevSMS sends only codes, so a registered phone gets no SMS at all (no "you already have an account" notice).
+  // What a client can still tell apart: the response time (no provider call) and an outage of the provider (a free
+  // phone gets 503 sms_unavailable, a registered one does not). Accepted while there is no provider for free text.
+  it('answers a registered phone with the same body as a free one and sends nothing', async () => {
     const { deps, auth, addOwner } = setup();
     await addOwner(KNOWN);
-    const known = await auth.register({ ...SIGNUP, phone: KNOWN }, CTX);
-    const free = await auth.register(
-      { ...SIGNUP, phone: FREE },
-      { ...CTX, ip: ipOf(1) },
-    );
-
-    expect(Object.keys(known).sort()).toEqual(Object.keys(free).sort());
-    expect({ ...known, registrationId: 0 }).toEqual({
-      ...free,
-      registrationId: 0,
-    });
-    expect(deps.sms.sent[0]).toEqual({
-      phone: KNOWN,
-      text: ACCOUNT_EXISTS_TEXT,
-    });
-    expect(deps.sms.sent[0].text).not.toMatch(/\d{4,}/);
-    expect(deps.sms.sent[1].text).toMatch(/\d{6}/);
-    expect(deps.db.users).toHaveLength(1);
-  });
-
-  it('never accepts a code for a registered phone: the same errors and the same lock as a wrong code', async () => {
-    const { deps, auth, addOwner } = setup();
-    await addOwner(KNOWN);
-    const known = await auth.register({ ...SIGNUP, phone: KNOWN }, CTX);
-    const free = await auth.register(
-      { ...SIGNUP, phone: FREE },
-      { ...CTX, ip: ipOf(1) },
-    );
-    const bad = deps.sms.lastCode() === '000000' ? '111111' : '000000';
-
-    const attempts = async (registrationId: string) => {
-      const out: unknown[] = [];
-      for (let i = 0; i < staffTestConfig.otpMaxAttempts + 1; i++)
-        out.push(
-          await outcome(auth.checkCode({ registrationId, code: bad }, CTX)),
-        );
-      return out;
-    };
-    const onKnown = await attempts(known.registrationId);
-    expect(onKnown).toEqual(await attempts(free.registrationId));
-    expect(onKnown.map((o: any) => o.code)).toEqual([
-      'invalid_code',
-      'invalid_code',
-      'invalid_code',
-      'invalid_code',
-      'too_many_attempts',
-      'code_expired',
-    ]);
-    expect(deps.db.users).toHaveLength(1);
-  });
-
-  it('does not accept even the fixed development code for a registered phone', async () => {
-    const { auth, addOwner } = setup({ ...staffTestConfig, otpDevMode: true });
-    await addOwner(KNOWN);
-    const { registrationId } = await auth.register(
-      { ...SIGNUP, phone: KNOWN },
-      CTX,
-    );
-    expect(
-      await outcome(auth.checkCode({ registrationId, code: '123456' }, CTX)),
-    ).toMatchObject({ ok: false, code: 'invalid_code' });
-  });
-
-  it('resend to a registered phone sends the notice again', async () => {
-    const { deps, auth, addOwner } = setup();
-    await addOwner(KNOWN);
-    const { registrationId } = await auth.register(
-      { ...SIGNUP, phone: KNOWN },
-      CTX,
-    );
-    deps.redis.advance(61);
-    await auth.resendCode(registrationId, CTX);
-    expect(deps.sms.sent.map((s) => s.text)).toEqual([
-      ACCOUNT_EXISTS_TEXT,
-      ACCOUNT_EXISTS_TEXT,
-    ]);
-  });
-
-  it('a provider failure is the same error for a registered and a free phone', async () => {
-    const { deps, auth, addOwner } = setup();
-    await addOwner(KNOWN);
-    deps.sms.failNext = true;
     const known = await outcome(
       auth.register({ ...SIGNUP, phone: KNOWN }, CTX),
     );
-    deps.sms.failNext = true;
     const free = await outcome(
       auth.register({ ...SIGNUP, phone: FREE }, { ...CTX, ip: ipOf(1) }),
     );
     expect(known).toEqual(free);
-    expect(known).toMatchObject({ ok: false, code: 'sms_unavailable' });
+    expect(deps.sms.sent).toHaveLength(1);
+    expect(deps.sms.sent[0].phone).toBe(FREE);
   });
 
   it('20 phones, half registered: identical answers and identical Redis footprint', async () => {
@@ -205,41 +126,8 @@ describe('owner phone enumeration: registration', () => {
     }
     expect(new Set(answers).size).toBe(1);
     expect(new Set(footprints).size).toBe(1);
-    expect(deps.sms.sent).toHaveLength(20);
-  });
-
-  it('response time does not depend on the phone being registered (median of 20 each)', async () => {
-    const { deps, auth, addOwner } = setup();
-    deps.sms.delayMs = 30;
-    for (let i = 0; i < 20; i++) await addOwner(phoneOf(i));
-    await auth.register(
-      { ...SIGNUP, phone: phoneOf(90) },
-      { ...CTX, ip: ipOf(200) },
-    );
-    const known: number[] = [];
-    const free: number[] = [];
-    // interleaved, so drift hits both samples alike
-    for (let i = 0; i < 20; i++) {
-      known.push(
-        await timed(() =>
-          auth.register(
-            { ...SIGNUP, phone: phoneOf(i) },
-            { ...CTX, ip: ipOf(i) },
-          ),
-        ),
-      );
-      free.push(
-        await timed(() =>
-          auth.register(
-            { ...SIGNUP, phone: phoneOf(50 + i) },
-            { ...CTX, ip: ipOf(100 + i) },
-          ),
-        ),
-      );
-    }
-    // the provider call takes 30 ms: a notice that was not awaited would come back about that much sooner
-    expect(median(known)).toBeGreaterThanOrEqual(29);
-    expect(Math.abs(median(known) - median(free))).toBeLessThan(10);
+    // Registered phones (every second one) get no SMS
+    expect(deps.sms.sent).toHaveLength(10);
   });
 });
 

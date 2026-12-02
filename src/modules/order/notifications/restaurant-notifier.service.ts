@@ -311,12 +311,4 @@ export class RestaurantNotifierService {
         : {},
     );
   }
-
-  /** Filial telefoni (SMS eskalatsiyasi uchun). */
-  async branchPhone(
-    orderId: string,
-  ): Promise<{ phone: string | null; number: number } | null> {
-    const order = await this.load(orderId);
-    return order ? { phone: order.branch.phone, number: order.number } : null;
-  }
 }

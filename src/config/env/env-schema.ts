@@ -104,10 +104,10 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   str('ESKIZ_EMAIL'),
   secret('ESKIZ_PASSWORD'),
   str('ESKIZ_FROM'),
-  // smsxabarnoma.uz (temporary instead of Eskiz): key, base and webhook secret rules in smsxabarnomaEnvIssues
-  secret('SMSXABARNOMA_API_KEY'),
-  str('SMSXABARNOMA_BASE_URL'),
-  secret('SMSXABARNOMA_WEBHOOK_SECRET'),
+  // devsms.uz (universal OTP): key, base and webhook secret rules in devsmsEnvIssues
+  secret('DEVSMS_API_KEY'),
+  str('DEVSMS_BASE_URL'),
+  secret('DEVSMS_WEBHOOK_SECRET'),
   // Balance in sums below which the daily check alerts the ops chat (sms-alert.service.ts)
   int('SMS_BALANCE_ALERT_THRESHOLD', 0),
   secret('OTP_BOT'),

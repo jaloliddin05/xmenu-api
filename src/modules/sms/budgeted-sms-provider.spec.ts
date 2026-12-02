@@ -79,7 +79,7 @@ describe('BudgetedSmsProvider: delivery record and alerts', () => {
     );
     return new BudgetedSmsProvider(
       {
-        name: 'smsxabarnoma',
+        name: 'devsms',
         send: async (_phone: string, text: string, meta: SmsTransportMeta) => {
           metas.push(meta);
           texts.push(text);
@@ -193,7 +193,7 @@ describe('BudgetedSmsProvider: delivery record and alerts', () => {
     expect(alerts.providerFailed).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'content_blocked' }),
       {
-        provider: 'smsxabarnoma',
+        provider: 'devsms',
         purpose: 'guest_otp',
         template: 'Код входа {brand}: {code}',
       },

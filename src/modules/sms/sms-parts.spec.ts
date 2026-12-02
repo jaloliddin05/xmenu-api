@@ -1,9 +1,5 @@
 import { SMS_TEXT } from 'src/modules/auth/services/customer-otp.service';
-import { ACCOUNT_EXISTS_TEXT } from 'src/modules/auth/services/staff-auth.service';
 import { SMS_BRAND_MAX } from 'src/modules/auth/services/sms-brand';
-import { ownerSecuritySms } from 'src/modules/auth/step-up/owner-security-texts';
-import { STEP_UP_ACTIONS } from 'src/modules/auth/step-up/step-up.decorator';
-import { branchEscalationSms } from 'src/modules/order/queue/escalation.processor';
 import { smsParts } from './sms-parts';
 
 describe('smsParts', () => {
@@ -49,19 +45,5 @@ describe('every SMS text is one part (docs/SMS-TEMPLATES.md)', () => {
         // The code appears once
         expect(text.split(code)).toHaveLength(2);
       }
-  });
-
-  it('notices and the branch escalation', () => {
-    const texts = [
-      ACCOUNT_EXISTS_TEXT,
-      branchEscalationSms(9999999),
-      ...STEP_UP_ACTIONS.flatMap((a) =>
-        [undefined, 'click', 'payme'].map((p) => ownerSecuritySms(a, p)),
-      ),
-    ];
-    for (const text of texts)
-      expect({ text, parts: smsParts(text) }).toMatchObject({ parts: 1 });
-    // The branch SMS stays in GSM-7 (no №)
-    expect(branchEscalationSms(1)).not.toContain('№');
   });
 });

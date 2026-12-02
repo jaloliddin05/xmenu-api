@@ -1,7 +1,7 @@
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 import type { AddressInfo } from 'net';
 
-export interface FakeSmsxabarnomaCall {
+export interface FakeDevsmsCall {
   method: string;
   path: string;
   headers: IncomingMessage['headers'];
@@ -9,14 +9,14 @@ export interface FakeSmsxabarnomaCall {
 }
 
 type Reply = { status?: number; body?: unknown } | 'drop';
-type Handler = (call: FakeSmsxabarnomaCall) => Reply | undefined;
+type Handler = (call: FakeDevsmsCall) => Reply | undefined;
 
 /**
- * In-process smsxabarnoma.uz API for unit tests: answers by "METHOD path" handlers and records every call. Tests
- * point SMSXABARNOMA_BASE_URL at `url`. A handler may answer 'drop': the connection is destroyed without an answer.
+ * In-process devsms.uz API for unit tests: answers by "METHOD path" handlers and records every call. Tests
+ * point DEVSMS_BASE_URL at `url`. A handler may answer 'drop': the connection is destroyed without an answer.
  */
-export class FakeSmsxabarnomaServer {
-  readonly calls: FakeSmsxabarnomaCall[] = [];
+export class FakeDevsmsServer {
+  readonly calls: FakeDevsmsCall[] = [];
   private readonly handlers = new Map<string, Handler>();
   private server?: Server;
   url = '';
@@ -29,7 +29,7 @@ export class FakeSmsxabarnomaServer {
     return this;
   }
 
-  callsTo(route: string): FakeSmsxabarnomaCall[] {
+  callsTo(route: string): FakeDevsmsCall[] {
     return this.calls.filter((c) => `${c.method} ${c.path}` === route);
   }
 
@@ -41,21 +41,21 @@ export class FakeSmsxabarnomaServer {
       this.server!.listen(0, '127.0.0.1', resolve),
     );
     const { port } = this.server.address() as AddressInfo;
-    this.url = `http://127.0.0.1:${port}/api/v1`;
+    this.url = `http://127.0.0.1:${port}/api`;
     return this;
   }
 
   private answer(req: IncomingMessage, res: ServerResponse, raw: string) {
-    const call: FakeSmsxabarnomaCall = {
+    const call: FakeDevsmsCall = {
       method: req.method ?? '',
-      path: (req.url ?? '').replace(/^\/api\/v1/, ''),
+      path: (req.url ?? '').replace(/^\/api/, ''),
       headers: req.headers,
       body: raw ? JSON.parse(raw) : undefined,
     };
     this.calls.push(call);
     const reply = this.handlers.get(`${call.method} ${call.path}`)?.(call) ?? {
       status: 404,
-      body: { code: 'NOT_FOUND' },
+      body: { success: false, error: 'not found' },
     };
     if (reply === 'drop') {
       req.socket.destroy();

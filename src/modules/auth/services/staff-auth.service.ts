@@ -29,8 +29,6 @@ export const PENDING_REGISTRATION_TTL_SECONDS = 1800;
 const OTP_BRAND = 'Xmenu';
 /** Subject of sign-up codes' pause and limits: counted per phone, apart from password recovery. */
 export const REGISTER_PURPOSE = 'register';
-/** Sent instead of a code when the phone already has an account; it holds no code. */
-export const ACCOUNT_EXISTS_TEXT = `У вас уже есть аккаунт ${OTP_BRAND}: войдите или восстановите пароль.`;
 const SLUG_RETRIES = 3;
 export const LOGIN_IP_LIMIT = 20;
 const LOGIN_IP_WINDOW_SECONDS = 900;
@@ -273,13 +271,12 @@ export class StaffAuthService {
     const tenant = { id: registrationId, brandName: OTP_BRAND };
     try {
       const resendAfter = existing
-        ? await this.otp.requestNotice(
+        ? await this.otp.requestWithoutDelivery(
             tenant,
             phone,
             ctx.ip,
             'staff',
             REGISTER_PURPOSE,
-            ACCOUNT_EXISTS_TEXT,
           )
         : await this.otp.request(
             tenant,
