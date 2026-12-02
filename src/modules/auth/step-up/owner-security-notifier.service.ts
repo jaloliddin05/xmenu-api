@@ -1,11 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { RequestCtx } from '../services/customer-auth-event.service';
 import { StaffAuthEventService } from '../services/staff-auth-event.service';
-import {
-  OWNER_NOTIFICATION_QUEUE,
-  type OwnerNotificationQueue,
-} from './owner-notification.queue';
-import { ownerSecuritySms } from './owner-security-texts';
 import type { StepUpAction } from './step-up.decorator';
 
 export interface CriticalActor {
@@ -15,16 +10,12 @@ export interface CriticalActor {
 }
 
 /**
- * After a critical owner action: an audit row (what changed, never the values) and an SMS to the owner's phone in
- * the background. Neither can fail the action.
+ * After a critical owner action: an audit row (what changed, never the values). No SMS to the owner: DevSMS sends
+ * only codes (universal OTP), so the notice waits for a provider that carries free text.
  */
 @Injectable()
 export class OwnerSecurityNotifier {
-  constructor(
-    private readonly events: StaffAuthEventService,
-    @Inject(OWNER_NOTIFICATION_QUEUE)
-    private readonly queue: OwnerNotificationQueue,
-  ) {}
+  constructor(private readonly events: StaffAuthEventService) {}
 
   async notify(
     action: StepUpAction,
@@ -36,11 +27,6 @@ export class OwnerSecurityNotifier {
       userId: actor.id,
       organizationId: actor.organization?.id,
       meta: provider ? { action, provider } : { action },
-    });
-    if (!actor.phone) return;
-    await this.queue.enqueue({
-      phone: actor.phone,
-      text: ownerSecuritySms(action, provider),
     });
   }
 }

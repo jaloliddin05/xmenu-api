@@ -12,7 +12,9 @@ describe('SMS daily counters and balance', () => {
       row('guest_otp', 'UNDELIVERED', 1),
       row('guest_otp', 'QUEUED', 2),
       row('guest_otp', 'FAILED', 3),
-      row('branch_escalation', 'SENT', 1),
+      row('staff_otp', 'SENT', 1),
+      // Purposes that no longer send (the database enum keeps them) are not counted
+      row('branch_escalation', 'SENT', 4),
     ]);
     expect(c.guest_otp).toEqual({
       sent: 8,
@@ -20,7 +22,7 @@ describe('SMS daily counters and balance', () => {
       undelivered: 1,
       failed: 3,
     });
-    expect(c.branch_escalation).toEqual({
+    expect(c.staff_otp).toEqual({
       sent: 1,
       delivered: 0,
       undelivered: 0,
@@ -28,13 +30,11 @@ describe('SMS daily counters and balance', () => {
     });
     expect(smsDayLine(c)).toBe(
       'sms day: guest_otp sent=8 delivered=5 undelivered=1 failed=3 | ' +
-        'staff_otp sent=0 delivered=0 undelivered=0 failed=0 | ' +
-        'staff_notice sent=0 delivered=0 undelivered=0 failed=0 | ' +
-        'branch_escalation sent=1 delivered=0 undelivered=0 failed=0',
+        'staff_otp sent=1 delivered=0 undelivered=0 failed=0',
     );
   });
 
-  it('logs one line for the last 24 hours and checks the balance only with smsxabarnoma', async () => {
+  it('logs one line for the last 24 hours and checks the balance only with devsms', async () => {
     const groupBy = jest.fn(async () => [row('staff_otp', 'DELIVERED', 2)]);
     const checkBalance = jest.fn(async () => null);
     const service = new SmsDailyService(
@@ -46,7 +46,7 @@ describe('SMS daily counters and balance', () => {
       .mockImplementation(() => undefined);
     try {
       const now = new Date('2026-12-02T04:00:00.000Z');
-      await service.run(now, 'smsxabarnoma');
+      await service.run(now, 'devsms');
       expect(groupBy).toHaveBeenCalledWith({
         by: ['purpose', 'status'],
         where: { created_at: { gte: new Date('2026-12-01T04:00:00.000Z') } },

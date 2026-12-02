@@ -1,7 +1,7 @@
 import type Redis from 'ioredis';
 import { FakeRedis } from 'src/infra/redis/redis.fake';
 import type { OpsNotifierService } from 'src/modules/order/notifications/ops-notifier.service';
-import type { SmsxabarnomaSmsProvider } from './providers/smsxabarnoma-sms.provider';
+import type { DevsmsSmsProvider } from './providers/devsms-sms.provider';
 import { SmsAlertService } from './sms-alert.service';
 import { SmsFailureReason, SmsProviderError } from './sms-provider-error';
 
@@ -11,14 +11,14 @@ describe('SmsAlertService', () => {
   let alerts: string[];
   let balance: jest.Mock;
   let service: SmsAlertService;
-  const ctx = { provider: 'smsxabarnoma', purpose: 'guest_otp' as const };
+  const ctx = { provider: 'devsms', purpose: 'guest_otp' as const };
 
   beforeEach(() => {
     process.env = { ...env };
     delete process.env.SMS_BALANCE_ALERT_THRESHOLD;
     redis = new FakeRedis();
     alerts = [];
-    balance = jest.fn(async () => ({ balance: 12000, currency: 'UZS' }));
+    balance = jest.fn(async () => ({ balance: 12000 }));
     service = new SmsAlertService(
       redis as unknown as Redis,
       {
@@ -27,9 +27,9 @@ describe('SmsAlertService', () => {
         },
       } as unknown as OpsNotifierService,
       {
-        name: 'smsxabarnoma',
+        name: 'devsms',
         getBalance: balance,
-      } as unknown as SmsxabarnomaSmsProvider,
+      } as unknown as DevsmsSmsProvider,
     );
   });
   afterAll(() => {
@@ -41,9 +41,9 @@ describe('SmsAlertService', () => {
 
   it.each([
     ['auth', 401, 'UNAUTHORIZED'],
-    ['payment', 402, 'INSUFFICIENT_BALANCE'],
+    ['payment', 400, 'INSUFFICIENT_BALANCE'],
     ['forbidden', 403, 'IP_NOT_ALLOWED'],
-    ['content_blocked', 400, 'CONTENT_BLOCKED'],
+    ['content_blocked', 403, 'service_name_rejected'],
     ['limit', 429, 'KEY_DAILY_LIMIT'],
   ] as const)('%s: one alert per hour', async (reason, status, code) => {
     expect(await service.providerFailed(fail(reason, status, code), ctx)).toBe(
@@ -72,7 +72,7 @@ describe('SmsAlertService', () => {
 
   it('a blocked text is quoted as its template, never with the code or the phone', async () => {
     await service.providerFailed(
-      fail('content_blocked', 400, 'CONTENT_BLOCKED'),
+      fail('content_blocked', 403, 'service_name_rejected'),
       {
         ...ctx,
         template: 'Код входа {brand}: {code}. Никому не говорите',
@@ -85,14 +85,14 @@ describe('SmsAlertService', () => {
 
   it('a payment refusal reads the balance at once and puts it into the alert', async () => {
     await service.providerFailed(
-      fail('payment', 402, 'INSUFFICIENT_BALANCE'),
+      fail('payment', 400, 'INSUFFICIENT_BALANCE'),
       ctx,
     );
     expect(balance).toHaveBeenCalledTimes(1);
     expect(alerts[0]).toContain('Баланс: 12000 UZS');
-    // Another provider: no smsxabarnoma balance call
+    // Another provider: no devsms balance call
     await redis.del('sms:alert:payment');
-    await service.providerFailed(fail('payment', 402, 'X'), {
+    await service.providerFailed(fail('payment', 400, 'X'), {
       ...ctx,
       provider: 'eskiz',
     });

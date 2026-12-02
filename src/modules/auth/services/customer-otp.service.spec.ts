@@ -265,16 +265,27 @@ describe('CustomerOtpService', () => {
     );
     await recording.request(TENANT, PHONE, IP);
     await recording.request(STAFF, PHONE, IP, 'staff');
+    // The code and its kind travel along for providers with a fixed template (devsms)
     expect(calls).toEqual([
       {
         tenantId: TENANT.id,
         purpose: 'guest_otp',
         template: 'Код входа {brand}: {code}. Никому не говорите',
+        otp: {
+          code: expect.stringMatching(/^\d+$/),
+          kind: 'login',
+          brand: expect.any(String),
+        },
       },
       {
         tenantId: undefined,
         purpose: 'staff_otp',
         template: 'Код подтверждения {brand}: {code}. Никому не сообщайте.',
+        otp: {
+          code: expect.stringMatching(/^\d+$/),
+          kind: 'register',
+          brand: 'Xmenu',
+        },
       },
     ]);
   });

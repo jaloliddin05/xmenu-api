@@ -34,11 +34,11 @@ describe('resolveSmsProviderName', () => {
     ).toBe('telegram');
   });
 
-  it('accepts smsxabarnoma everywhere', () => {
+  it('accepts devsms everywhere', () => {
     for (const NODE_ENV of ['production', 'development'])
-      expect(
-        resolveSmsProviderName({ NODE_ENV, SMS_PROVIDER: 'smsxabarnoma' }),
-      ).toBe('smsxabarnoma');
+      expect(resolveSmsProviderName({ NODE_ENV, SMS_PROVIDER: 'devsms' })).toBe(
+        'devsms',
+      );
   });
 
   it('rejects unknown providers', () => {
@@ -77,13 +77,11 @@ describe('isSmsConfigured', () => {
     ).toBe(false);
   });
 
-  it('needs the API key when smsxabarnoma is the provider', () => {
-    const env = { NODE_ENV: 'production', SMS_PROVIDER: 'smsxabarnoma' };
+  it('needs the API key when devsms is the provider', () => {
+    const env = { NODE_ENV: 'production', SMS_PROVIDER: 'devsms' };
     expect(isSmsConfigured(env)).toBe(false);
-    expect(isSmsConfigured({ ...env, SMSXABARNOMA_API_KEY: '  ' })).toBe(false);
-    expect(isSmsConfigured({ ...env, SMSXABARNOMA_API_KEY: 'sk_x' })).toBe(
-      true,
-    );
+    expect(isSmsConfigured({ ...env, DEVSMS_API_KEY: '  ' })).toBe(false);
+    expect(isSmsConfigured({ ...env, DEVSMS_API_KEY: 'tok_x' })).toBe(true);
   });
 
   it('console needs nothing outside production, and is never configured in production', () => {
@@ -135,13 +133,13 @@ describe('smsEnvIssues', () => {
       ).toEqual([]);
   });
 
-  describe('smsxabarnoma', () => {
+  describe('devsms', () => {
     const SECRET = 'a'.repeat(32);
     const prod = {
       NODE_ENV: 'production',
-      SMS_PROVIDER: 'smsxabarnoma',
-      SMSXABARNOMA_API_KEY: 'sk_live',
-      SMSXABARNOMA_WEBHOOK_SECRET: SECRET,
+      SMS_PROVIDER: 'devsms',
+      DEVSMS_API_KEY: 'tok_live',
+      DEVSMS_WEBHOOK_SECRET: SECRET,
     };
 
     it('production with the key, the official host and a long secret starts', () => {
@@ -149,51 +147,51 @@ describe('smsEnvIssues', () => {
       expect(
         smsEnvIssues({
           ...prod,
-          SMSXABARNOMA_BASE_URL: 'https://smsxabarnoma.uz/api/v1/',
+          DEVSMS_BASE_URL: 'https://devsms.uz/api/',
         }).errors,
       ).toEqual([]);
     });
 
     it('production without the key does not start', () => {
-      expect(
-        smsEnvIssues({ ...prod, SMSXABARNOMA_API_KEY: '' }).errors,
-      ).toEqual([expect.stringContaining('SMSXABARNOMA_API_KEY')]);
+      expect(smsEnvIssues({ ...prod, DEVSMS_API_KEY: '' }).errors).toEqual([
+        expect.stringContaining('DEVSMS_API_KEY'),
+      ]);
     });
 
     it.each([
-      'http://smsxabarnoma.uz/api/v1',
+      'http://devsms.uz/api',
       'https://evil.example/api/v1',
-      'https://smsxabarnoma.uz.evil.example/api/v1',
-      'https://smsxabarnoma.uz:8443/api/v1',
-      'https://user:pw@smsxabarnoma.uz/api/v1',
+      'https://devsms.uz.evil.example/api/v1',
+      'https://devsms.uz:8443/api/v1',
+      'https://user:pw@devsms.uz/api',
     ])('production refuses the base %s', (base) => {
-      expect(
-        smsEnvIssues({ ...prod, SMSXABARNOMA_BASE_URL: base }).errors,
-      ).toEqual([expect.stringContaining('SMSXABARNOMA_BASE_URL')]);
+      expect(smsEnvIssues({ ...prod, DEVSMS_BASE_URL: base }).errors).toEqual([
+        expect.stringContaining('DEVSMS_BASE_URL'),
+      ]);
     });
 
     it('production needs a webhook secret of 32+ characters', () => {
       for (const secret of [undefined, 'short'])
         expect(
-          smsEnvIssues({ ...prod, SMSXABARNOMA_WEBHOOK_SECRET: secret }).errors,
-        ).toEqual([expect.stringContaining('SMSXABARNOMA_WEBHOOK_SECRET')]);
+          smsEnvIssues({ ...prod, DEVSMS_WEBHOOK_SECRET: secret }).errors,
+        ).toEqual([expect.stringContaining('DEVSMS_WEBHOOK_SECRET')]);
     });
 
     it('development accepts a fake base and warns without a secret', () => {
       const r = smsEnvIssues({
         NODE_ENV: 'development',
-        SMS_PROVIDER: 'smsxabarnoma',
-        SMSXABARNOMA_BASE_URL: 'http://127.0.0.1:4999',
+        SMS_PROVIDER: 'devsms',
+        DEVSMS_BASE_URL: 'http://127.0.0.1:4999',
       });
       expect(r.errors).toEqual([]);
       expect(r.warnings).toEqual([
-        expect.stringContaining('SMSXABARNOMA_WEBHOOK_SECRET'),
+        expect.stringContaining('DEVSMS_WEBHOOK_SECRET'),
       ]);
       expect(
         smsEnvIssues({
           NODE_ENV: 'development',
-          SMS_PROVIDER: 'smsxabarnoma',
-          SMSXABARNOMA_BASE_URL: 'ftp://x',
+          SMS_PROVIDER: 'devsms',
+          DEVSMS_BASE_URL: 'ftp://x',
         }).errors,
       ).toEqual([expect.stringContaining('http(s)')]);
     });

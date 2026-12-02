@@ -1,12 +1,9 @@
 import { Env, EnvIssues, isProduction } from 'src/config/env/env-issues';
-import {
-  smsxabarnomaApiKey,
-  smsxabarnomaEnvIssues,
-} from './providers/smsxabarnoma.config';
+import { devsmsApiKey, devsmsEnvIssues } from './providers/devsms.config';
 
 export const SMS_PROVIDER_NAMES = [
   'eskiz',
-  'smsxabarnoma',
+  'devsms',
   'telegram',
   'console',
 ] as const;
@@ -18,7 +15,7 @@ export type SmsProviderName = (typeof SMS_PROVIDER_NAMES)[number];
  */
 const NOT_IN_PRODUCTION: readonly SmsProviderName[] = ['console', 'telegram'];
 
-const PROVIDERS_TEXT = 'eskiz, smsxabarnoma, telegram or console';
+const PROVIDERS_TEXT = 'eskiz, devsms, telegram or console';
 
 function isProviderName(name: string): name is SmsProviderName {
   return (SMS_PROVIDER_NAMES as readonly string[]).includes(name);
@@ -43,7 +40,7 @@ export function resolveSmsProviderName(
 }
 
 /**
- * Whether the chosen provider has what it needs to send: eskiz its credentials, smsxabarnoma its API key, telegram
+ * Whether the chosen provider has what it needs to send: eskiz its credentials, devsms its API key, telegram
  * the OTP group bot and chat (OTP_BOT, XMENU_CHAT_ID), console a non-production run (production refuses console and
  * telegram at boot). A static configuration check, not a probe of the provider: a provider that is down still
  * answers 503 sms_unavailable per request.
@@ -55,8 +52,8 @@ export function isSmsConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
   switch (resolveSmsProviderName(env)) {
     case 'eskiz':
       return Boolean(env.ESKIZ_EMAIL && env.ESKIZ_PASSWORD);
-    case 'smsxabarnoma':
-      return Boolean(smsxabarnomaApiKey(env));
+    case 'devsms':
+      return Boolean(devsmsApiKey(env));
     case 'telegram':
       return Boolean(env.OTP_BOT && env.XMENU_CHAT_ID);
     case 'console':
@@ -84,7 +81,7 @@ export function smsEnvIssues(env: Env = process.env): EnvIssues {
     return issues;
   }
   const name = resolveSmsProviderName(env);
-  if (name === 'smsxabarnoma') return smsxabarnomaEnvIssues(env);
+  if (name === 'devsms') return devsmsEnvIssues(env);
   if (isProduction(env) && !isSmsConfigured(env))
     issues.errors.push(
       'SMS_PROVIDER=eskiz needs ESKIZ_EMAIL and ESKIZ_PASSWORD',

@@ -94,6 +94,7 @@ export class StaffInvitationService {
             .send(phone, SMS_TEXT.staff.ru(OTP_BRAND, code), {
               purpose: 'staff_otp',
               template: SMS_TEXT.staff.ru(OTP_BRAND, '{code}'),
+              otp: { code, kind: 'confirm', brand: OTP_BRAND },
             })
             .catch((err: unknown) => {
               this.logger.warn(

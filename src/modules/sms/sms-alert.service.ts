@@ -4,8 +4,8 @@ import { REDIS } from 'src/infra/redis/redis.module';
 import { errorMessage } from 'src/infra/helper/error-text';
 import { OpsNotifierService } from 'src/modules/order/notifications/ops-notifier.service';
 import type { SmsPurpose } from './providers/sms-provider.interface';
-import { SmsxabarnomaSmsProvider } from './providers/smsxabarnoma-sms.provider';
-import { smsBalanceAlertThreshold } from './providers/smsxabarnoma.config';
+import { DevsmsSmsProvider } from './providers/devsms-sms.provider';
+import { smsBalanceAlertThreshold } from './providers/devsms.config';
 import { SmsFailureReason, SmsProviderError } from './sms-provider-error';
 
 const HOUR_SECONDS = 3600;
@@ -13,18 +13,16 @@ const HOUR_SECONDS = 3600;
 const PURPOSE_TEXT: Record<SmsPurpose, string> = {
   guest_otp: 'код гостя',
   staff_otp: 'код владельца',
-  staff_notice: 'уведомление владельцу',
-  branch_escalation: 'SMS филиалу о заказе',
 };
 
 /** What the ops chat is told per reason; reasons not listed alert nobody (a single refusal or an outage). */
 const REASON_TEXT: Partial<Record<SmsFailureReason, string>> = {
   auth: 'провайдер не принял ключ API (401): SMS не отправляются, проверьте ключ в настройках сервера',
   payment:
-    'провайдер отказал из-за оплаты (402: нет денег на балансе или не оплачена подписка): SMS не отправляются',
+    'провайдер отказал из-за оплаты (нет денег на балансе): SMS не отправляются',
   forbidden:
-    'провайдер запретил отправку (403: права ключа, IP сервера или блокировка кабинета): SMS не отправляются',
-  content_blocked: 'провайдер заблокировал текст SMS (CONTENT_BLOCKED)',
+    'провайдер запретил отправку (403: права ключа, блокировка кабинета или OTP приостановлен на сутки после 20 отказов названия): SMS не отправляются',
+  content_blocked: 'провайдер отклонил название сервиса в SMS',
   limit:
     'исчерпан лимит ключа у провайдера (429): SMS не отправляются до сброса лимита',
 };
@@ -40,7 +38,7 @@ export class SmsAlertService {
   constructor(
     @Inject(REDIS) private readonly redis: Redis,
     private readonly ops: OpsNotifierService,
-    private readonly smsxabarnoma: SmsxabarnomaSmsProvider,
+    private readonly devsms: DevsmsSmsProvider,
   ) {}
 
   /** A failed send; returns whether the ops chat was told (false: not worth it, or already told this hour). */
@@ -65,7 +63,7 @@ export class SmsAlertService {
     if (err.providerCode) lines.push(`Код провайдера: ${err.providerCode}.`);
     if (err.reason === 'content_blocked' && ctx.template)
       lines.push(`Шаблон: ${ctx.template}`);
-    if (err.reason === 'payment' && ctx.provider === this.smsxabarnoma.name)
+    if (err.reason === 'payment' && ctx.provider === this.devsms.name)
       lines.push(await this.balanceLine());
     await this.send(lines.join('\n'));
     return true;
@@ -74,12 +72,12 @@ export class SmsAlertService {
   /** Daily check (sms-daily): an alert when the balance is below SMS_BALANCE_ALERT_THRESHOLD. */
   async checkBalance(): Promise<{ balance: number; low: boolean } | null> {
     try {
-      const { balance, currency } = await this.smsxabarnoma.getBalance();
+      const { balance } = await this.devsms.getBalance();
       const threshold = smsBalanceAlertThreshold();
       const low = balance < threshold;
       if (low)
         await this.send(
-          `SMS (smsxabarnoma): баланс ${balance} ${currency ?? 'UZS'} ниже порога ${threshold}. Пополните, иначе коды перестанут уходить.`,
+          `SMS (devsms): баланс ${balance} UZS ниже порога ${threshold}. Пополните, иначе коды перестанут уходить.`,
         );
       return { balance, low };
     } catch (e) {
@@ -91,8 +89,8 @@ export class SmsAlertService {
 
   private async balanceLine(): Promise<string> {
     try {
-      const { balance, currency } = await this.smsxabarnoma.getBalance();
-      return `Баланс: ${balance} ${currency ?? 'UZS'}.`;
+      const { balance } = await this.devsms.getBalance();
+      return `Баланс: ${balance} UZS.`;
     } catch {
       return 'Баланс прочитать не удалось.';
     }

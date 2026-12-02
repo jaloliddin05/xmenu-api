@@ -49,11 +49,6 @@ import { NoStoreMiddleware } from './middleware/no-store.middleware';
 import { loadStepUpSecret } from './step-up/step-up.config';
 import { StepUpTokenService } from './step-up/step-up-token.service';
 import { StaffStepUpService } from './step-up/staff-step-up.service';
-import {
-  BullOwnerNotificationQueue,
-  OWNER_NOTIFICATION_QUEUE,
-  OwnerNotificationSender,
-} from './step-up/owner-notification.queue';
 import { OwnerSecurityNotifier } from './step-up/owner-security-notifier.service';
 import { PushModule } from '../push/push.module';
 
@@ -111,8 +106,6 @@ import { PushModule } from '../push/push.module';
       useFactory: () => new StepUpTokenService(loadStepUpSecret()),
     },
     StaffStepUpService,
-    OwnerNotificationSender,
-    { provide: OWNER_NOTIFICATION_QUEUE, useClass: BullOwnerNotificationQueue },
     OwnerSecurityNotifier,
   ],
   controllers: [

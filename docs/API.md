@@ -204,10 +204,8 @@ production `/docs` открыт только при `SWAGGER_ENABLED=true`, по
   | `DELETE /user/{id}` | `staff_account_deleted` |
 
 - После успешного ответа: строка в `staff_auth_event` (`meta: { action, provider? }`, значений ключей и токенов нет) и
-  SMS на телефон владельца через очередь BullMQ `owner-notification` (3 попытки; при `ORDER_QUEUES=off` сразу, без
-  повторов): «В Xmenu изменены настройки (…) заведения «…». Если это были не вы, смените пароль.» (для удаления
-  заведения и аккаунта свой текст). Сбой SMS действие не отменяет, причина в логе. Неуспешное действие не
-  записывается и SMS не шлёт. Списка этих событий в API нет (только журнал в БД).
+  SMS владельцу нет (DevSMS шлёт только коды). Неуспешное действие не записывается. Списка этих событий в API нет
+  (только журнал в БД).
 - Смены телефона владельца в API нет; `POST /payment-provider/{provider}/disable` (ключи остаются) step-up не требует.
 
 `user` в ответах `login` и `check-code` (и `GET /user/me`): `id, phone, email, first_name, last_name, url, isActive,
@@ -1014,7 +1012,7 @@ data: {"reason":"token_expired"}
 
 `POST /auth/customer/otp/request` → `{ "resendAfter": 60, "codeLength": 6, "deliveryDelayed": false }`: поле ввода
 кода строится по `codeLength`, а не по константе во фронте. `deliveryDelayed: true`: SMS-провайдер принял сообщение,
-но держит его на модерации (smsxabarnoma `PENDING_REVIEW`), код может прийти с задержкой; клиент показывает под полем
+но держит его на модерации, код может прийти с задержкой (DevSMS так не отвечает, поле остаётся `false`); клиент показывает под полем
 кода подсказку и сразу предлагает вход через Telegram, если он доступен (`GET /auth/customer/methods`). Провайдер
 отказал или не ответил (нет денег, ключ, блокировка текста, лимит ключа, сбой сети) → `503 sms_unavailable` без
 подробностей, причина в логе и в ops-чате; клиент предлагает Telegram, если он есть. Код по SMS уходит только гостям заведения, которое принимает заказы:
@@ -2047,7 +2045,7 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 
 Не считаются (вебхуки провайдеров приходят с их адресов): `POST /payments/click/:tenantId/prepare|complete`,
 `POST /payments/payme/:tenantId`, `POST /telegram/bot/:botKey/webhook`, `POST /telegram/orders/webhook`,
-`POST /sms/smsxabarnoma/:secret`. Они защищены подписью или секретом. Общего лимита на остальные POST владельца нет: они требуют токен.
+`POST /sms/devsms/:secret`. Они защищены подписью или секретом. Общего лимита на остальные POST владельца нет: они требуют токен.
 
 ## Служебные маршруты: здоровье и TLS
 
@@ -2057,7 +2055,7 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 |---|---|
 | `GET /health` | `200 { "status": "ok" }`: процесс отвечает; в базу и Redis не ходит (проверка живости, `HEALTHCHECK` образа) |
 | `GET /health/ready` | `200 { "status": "ok", "checks": { "database": "up", "redis": "up" } }`; если база или Redis не ответили за 2 с, `503` с тем же телом (`"status": "unavailable"`, упавшая зависимость `"down"`), причина только в логе |
-| `POST /sms/smsxabarnoma/:secret` | отчёт smsxabarnoma.uz о доставке SMS (`callbackUrl` каждой SMS при https `PUBLIC_API_URL`). Секрет в пути (`SMSXABARNOMA_WEBHOOK_SECRET`) сравнивается за константное время; неверный или незаданный → `404 not_found`. Отчёт не подписан, поэтому его тело не считается правдой: из него берётся только `id`, статус бэкенд читает сам (`GET /sms/:id` провайдера) и пишет в `sms_message`. После секрета ответ всегда `200 { "ok": true }` (неизвестный id, повтор, сбой чтения: строка в лог без телефона). Код: `sms/sms-webhook.controller.ts`, `sms/sms-delivery-report.service.ts`. В OpenAPI его нет |
+| `POST /sms/devsms/:secret` | отчёт devsms.uz о доставке SMS (`callback_url` каждой SMS при https `PUBLIC_API_URL`). Секрет в пути (`DEVSMS_WEBHOOK_SECRET`) сравнивается за константное время; неверный или незаданный → `404 not_found`. Подпись DevSMS не проверяется, тело не считается правдой: из него берётся только `sms_id`, статус бэкенд читает сам (`GET /api/sms/status` провайдера) и пишет в `sms_message`. После секрета ответ всегда `200 { "ok": true }` (неизвестный id, повтор, сбой чтения: строка в лог без телефона). Код: `sms/sms-webhook.controller.ts`, `sms/sms-delivery-report.service.ts`. В OpenAPI его нет |
 | `GET /internal/tls/allow?domain=<host>` | вопрос Caddy перед выпуском сертификата (on-demand TLS, `ask`): `200` без тела, если хост принадлежит активному заведению (`{slug}.PLATFORM_DOMAIN` или подтверждённый свой домен, то же правило, что у `GET /tenant/by-host`), иначе `404` без тела. В OpenAPI его нет |
 
 `/internal/tls/allow` отвечает только запросу изнутри сети сервера: адрес TCP-собеседника (не `X-Forwarded-For`)

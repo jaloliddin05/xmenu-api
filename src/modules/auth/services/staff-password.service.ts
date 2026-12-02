@@ -92,6 +92,7 @@ export class StaffPasswordService {
             .send(phone, SMS_TEXT.staff.ru(OTP_BRAND, code), {
               purpose: 'staff_otp',
               template: SMS_TEXT.staff.ru(OTP_BRAND, '{code}'),
+              otp: { code, kind: 'reset', brand: OTP_BRAND },
             })
             .catch((err: unknown) => {
               this.logger.warn(

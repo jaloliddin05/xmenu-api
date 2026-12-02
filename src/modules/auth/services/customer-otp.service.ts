@@ -5,7 +5,6 @@ import { REDIS } from 'src/infra/redis/redis.module';
 import { SMS_PROVIDER } from 'src/modules/sms/providers/sms-provider.interface';
 import type {
   SmsProvider,
-  SmsPurpose,
   SmsSendResult,
 } from 'src/modules/sms/providers/sms-provider.interface';
 import { CUSTOMER_AUTH_CONFIG } from '../customer-auth.config';
@@ -19,7 +18,7 @@ import type { Lang } from 'src/infra/http/request-helpers';
 import { isSmsConfigured } from 'src/modules/sms/sms.module';
 import { smsBrand } from './sms-brand';
 
-// Longer than the provider's own timeout (10 s, smsxabarnoma-sms.provider.ts): its answer decides, not this race
+// Longer than the provider's own timeout (10 s, devsms-sms.provider.ts): its answer decides, not this race
 const SEND_TIMEOUT_MS = 12_000;
 
 // attempts'ni oshiradi va saqlangan hash'ni qaytaradi (kalit yo'q bo'lsa nil)
@@ -143,55 +142,8 @@ export class CustomerOtpService {
   ): Promise<OtpIssued> {
     // The venue name reaches the SMS only cleaned (smsBrand): never free text from the platform's sender
     const text = SMS_TEXT[scope][lang];
-    return this.requestWith(
-      tenant,
-      phone,
-      ip,
-      scope,
-      purpose,
-      (code) => text(smsBrand(tenant.brandName), code),
-      {
-        purpose: scope === 'customer' ? 'guest_otp' : 'staff_otp',
-        template: text('{brand}', '{code}'),
-      },
-    );
-  }
-
-  /**
-   * Same pause, limits, stored code and delivery as `request`, but the SMS carries `text` instead of the code: the
-   * code is kept (hashed) and never sent, so nobody can enter it. Lets a flow treat a phone it must not reveal like
-   * any other one.
-   */
-  async requestNotice(
-    tenant: { id: string; brandName: string },
-    phone: string,
-    ip: string,
-    scope: OtpScope,
-    purpose: string,
-    text: string,
-  ): Promise<number> {
-    return (
-      await this.requestWith(tenant, phone, ip, scope, purpose, () => text, {
-        purpose: 'staff_notice',
-        template: text,
-      })
-    ).resendAfter;
-  }
-
-  private async requestWith(
-    tenant: { id: string; brandName: string },
-    phone: string,
-    ip: string,
-    scope: OtpScope,
-    purpose: string | undefined,
-    textFor: (code: string) => string,
-    sms: { purpose: SmsPurpose; template: string },
-  ): Promise<OtpIssued> {
-    if (!this.cfg.otpDevMode && !isSmsConfigured())
-      throw platformMisconfigured(
-        'sms',
-        'the SMS provider (SMS_PROVIDER) lacks its credentials',
-      );
+    const brand = smsBrand(tenant.brandName);
+    this.assertSmsConfigured();
     return this.issueDelivery(tenant, phone, {
       ip,
       scope,
@@ -199,12 +151,46 @@ export class CustomerOtpService {
       // A guest code counts towards the venue's daily SMS ceiling; owner codes only towards the platform's.
       // Every code is a new message (no idempotency key): a resend is a new code.
       deliver: (code) =>
-        this.sms.send(phone, textFor(code), {
+        this.sms.send(phone, text(brand, code), {
           tenantId: scope === 'customer' ? tenant.id : undefined,
-          purpose: sms.purpose,
-          template: sms.template,
+          purpose: scope === 'customer' ? 'guest_otp' : 'staff_otp',
+          template: text('{brand}', '{code}'),
+          // Providers with a fixed template (devsms) take the code, its kind and the name instead of the text
+          otp: {
+            code,
+            kind: scope === 'customer' ? 'login' : 'register',
+            brand,
+          },
         }),
     });
+  }
+
+  /**
+   * Same pause, limits and stored code as `request`, but nothing is sent: for a phone a flow must not reveal (an
+   * owner who already has an account). The code is kept hashed and nobody has it, so nobody can enter it.
+   */
+  async requestWithoutDelivery(
+    tenant: { id: string; brandName: string },
+    phone: string,
+    ip: string,
+    scope: OtpScope,
+    purpose: string,
+  ): Promise<number> {
+    this.assertSmsConfigured();
+    return this.issue(tenant, phone, {
+      ip,
+      scope,
+      purpose,
+      deliver: () => Promise.resolve(),
+    });
+  }
+
+  private assertSmsConfigured(): void {
+    if (!this.cfg.otpDevMode && !isSmsConfigured())
+      throw platformMisconfigured(
+        'sms',
+        'the SMS provider (SMS_PROVIDER) lacks its credentials',
+      );
   }
 
   /**

@@ -4,7 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { SMS_PROVIDER } from './providers/sms-provider.interface';
 import { ConsoleSmsProvider } from './providers/console-sms.provider';
 import { EskizSmsProvider } from './providers/eskiz-sms.provider';
-import { SmsxabarnomaSmsProvider } from './providers/smsxabarnoma-sms.provider';
+import { DevsmsSmsProvider } from './providers/devsms-sms.provider';
 import { TelegramSmsProvider } from './providers/telegram-sms.provider';
 import { PrismaModule } from 'src/modules/_prisma/prisma.module';
 import { OpsNotifierService } from 'src/modules/order/notifications/ops-notifier.service';
@@ -42,7 +42,7 @@ export type { SmsProviderName } from './sms-config';
   providers: [
     ConsoleSmsProvider,
     EskizSmsProvider,
-    SmsxabarnomaSmsProvider,
+    DevsmsSmsProvider,
     TelegramSmsProvider,
     // Own instances for the alerts (stateless): OrderCoreModule imports this module, not the other way round
     TelegramApiService,
@@ -59,13 +59,13 @@ export type { SmsProviderName } from './sms-config';
       useFactory: (
         c: ConsoleSmsProvider,
         e: EskizSmsProvider,
-        x: SmsxabarnomaSmsProvider,
+        x: DevsmsSmsProvider,
         t: TelegramSmsProvider,
         budget: SmsBudgetService,
         log: SmsMessageStore,
         alerts: SmsAlertService,
       ) => {
-        const chosen = { console: c, eskiz: e, smsxabarnoma: x, telegram: t }[
+        const chosen = { console: c, eskiz: e, devsms: x, telegram: t }[
           resolveSmsProviderName()
         ];
         return new BudgetedSmsProvider(chosen, budget, log, alerts);
@@ -73,7 +73,7 @@ export type { SmsProviderName } from './sms-config';
       inject: [
         ConsoleSmsProvider,
         EskizSmsProvider,
-        SmsxabarnomaSmsProvider,
+        DevsmsSmsProvider,
         TelegramSmsProvider,
         SmsBudgetService,
         SMS_MESSAGE_LOG,

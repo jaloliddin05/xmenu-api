@@ -29,8 +29,8 @@ Env: см. `.env.example` (полный; тест сверяет его со с�
 них `platform_misconfigured`, `feature: pos`), `IIKO_API_BASE_URL` (`infra/iiko/iiko-api-url.ts`; фейк в тестах, в production
 только `https://` на хосте из `IIKO_OFFICIAL_API_HOSTS`), `IIKO_IMAGE_HOSTS` (хосты фото меню iiko, пусто = любой публичный), `OPS_CHAT_ID`, `ORDER_QUEUES`,
 `ORDER_ACTIVE_LIMIT_PER_CUSTOMER` + `ORDER_HOURLY_LIMIT_PER_CUSTOMER` (лимиты заказов гостя), `PAYMENT_FAILED_TTL_HOURS` (через сколько часов брошенный `payment_failed` отменяется, 24), `ORDER_PII_RETENTION_DAYS` + `APPLICATION_RETENTION_DAYS` (сроки хранения ПДн, по 365), `SMS_DAILY_LIMIT_PLATFORM` +
-`SMS_DAILY_LIMIT_TENANT` (суточные потолки SMS, в production обязательны), `SMSXABARNOMA_API_KEY` + `SMSXABARNOMA_BASE_URL` +
-`SMSXABARNOMA_WEBHOOK_SECRET` + `SMS_BALANCE_ALERT_THRESHOLD` (провайдер smsxabarnoma, раздел «SMS»), `SWAGGER_ENABLED`,
+`SMS_DAILY_LIMIT_TENANT` (суточные потолки SMS, в production обязательны), `DEVSMS_API_KEY` + `DEVSMS_BASE_URL` +
+`DEVSMS_WEBHOOK_SECRET` + `SMS_BALANCE_ALERT_THRESHOLD` (провайдер devsms, раздел «SMS»), `SWAGGER_ENABLED`,
 `MINIAPP_URL`, `UPLOAD_MAX_BYTES`, `PLATFORM_ADMIN_USER_IDS`, `TRANSLATION_*`, `OPENAI_API_KEY` (необязателен: без него
 `/translation` → `503 platform_misconfigured`, `feature: translation`), `NEXT_PUBLIC_URL` + `REVALIDATE_SECRET` (QR),
 `CLIENT_REVALIDATE_URL` + `CLIENT_REVALIDATE_SECRET` (сайт доставки), `DELIVERY_URL_TEMPLATE` (адрес Mini App для кнопки бота),
@@ -52,7 +52,7 @@ Env: см. `.env.example` (полный; тест сверяет его со с�
 `order` (state machine, очереди, уведомления), `delivery` (общая зона доставки заведения и справочник областей,
 правила цены доставки филиалов, расчёт для корзины и заказа), `courier` (свои курьеры: смены и сверка наличных, назначение, бот курьера, таймеры доставки, оплата курьерам,
 провайдеры доставки), `report` (отчёты доставки для владельца), `payment` (Click, Payme, ключи тенанта, возвраты),
-`sms` (провайдеры eskiz, smsxabarnoma, telegram, console; раздел «SMS»), `telegram` (боты заведений: `TelegramBotService`, `TelegramClient`,
+`sms` (провайдеры eskiz, devsms, telegram, console; раздел «SMS»), `telegram` (боты заведений: `TelegramBotService`, `TelegramClient`,
 `/telegram-bot`), `tenant-domain` (свои домены заведения, `/organization/:id/domains`), `file`, `translation`, `application`,
 `health` (`GET /health`, `/health/ready`), `csp-report` (`POST /csp-report`, приёмник отчётов CSP фронтов, `docs/API.md`, «Отчёты CSP»), `revalidate-queue` (`RevalidateModule`: ревалидация QR-меню и сайта доставки, `docs/REVALIDATE.md`), `guest-login` (способы входа
 клиентов заведения: `GuestLoginService`), `push` (web push сотрудникам: подписки браузеров и уведомления о заказах, раздел «Заказы»), `privacy` (ежедневная очистка по срокам хранения, раздел «Персональные данные»), `live` (события SSE для экранов: раздел «Живые данные»), `pos` (интеграция с кассой iiko: подключение, меню, стоп-лист, вебхук, отправка заказов и статусы; раздел
@@ -523,8 +523,8 @@ App (`instant`) нового номера кладёт Telegram-id в `registrat
   токен на 5 минут (HS256, `STAFF_STEP_UP_SECRET`, `aud` `xmenu:step-up`, привязан к `sub` и `sid` входа; 5 неверных
   паролей за 15 минут на пользователя, блокировку входа не трогает), заголовок `X-Step-Up-Token`. `StepUpGuard`
   (глобальный, после `StaffAccessGuard`, в `main.ts` и `createHttpApp`) без токена → `403 step_up_required`.
-  `StepUpAuditInterceptor` после успеха пишет `staff_<action>` в `staff_auth_event` (без значений) и ставит SMS владельцу
-  в очередь `owner-notification` (`OwnerSecurityNotifier`, тексты `step-up/owner-security-texts.ts`). Новое критичное
+  `StepUpAuditInterceptor` после успеха пишет `staff_<action>` в `staff_auth_event` (без значений) (`OwnerSecurityNotifier`; SMS владельцу нет:
+  DevSMS шлёт только коды). Новое критичное
   действие: `@StepUp` и строка в `STEP_UP_EXPECTED` в `staff-access.matrix.spec.ts`; в HTTP-спеках токен даёт
   `stepUpToken()` из `http-app.fake.ts`.
 - Чат филиала для заказов только привязкой (`BranchChatBindingService` в `order`): `POST /branch/:id/telegram-chat/code`
@@ -652,7 +652,7 @@ Docker Compose на одном сервере, снаружи Caddy (TLS, `api.x
 - Прод не стартует с `SMS_PROVIDER=console` или `telegram` (аудит S-01), `OTP_DEV_MODE`, пустым `REVALIDATE_SECRET`, `DOMAIN_VERIFY_SKIP=true`, без
   `PLATFORM_DOMAIN`, с `TELEGRAM_API_BASE_URL` не на `https://api.telegram.org`, без https `PUBLIC_API_URL` и
   `DELIVERY_URL_TEMPLATE` (с `{slug}`), без годного `PAYMENT_CONFIG_KEY`, с неразбираемым `TRUST_PROXY`, без учётных
-  данных выбранного SMS-провайдера (у smsxabarnoma ещё официальный https-хост и секрет вебхука от 32 символов), без `SMS_DAILY_LIMIT_PLATFORM` и `SMS_DAILY_LIMIT_TENANT`, с коротким
+  данных выбранного SMS-провайдера (у devsms ещё официальный https-хост и секрет вебхука от 32 символов), без `SMS_DAILY_LIMIT_PLATFORM` и `SMS_DAILY_LIMIT_TENANT`, с коротким
   `JWT_ACCESS_TOKEN_SECRET`, без ключей VAPID `WEB_PUSH_*` (`validateEnv`). `/docs` в production не публикуется без `SWAGGER_ENABLED=true`. Перед первым запуском: staging, бэкапы по расписанию, чек-лист
   безопасности (корневой `CLAUDE.md`, очередь, п. 6).
 
@@ -690,31 +690,37 @@ Asia/Tashkent. `SMS_PROVIDER` отдаёт `BudgetedSmsProvider` поверх в
 ## SMS
 Тексты и их длины: `docs/SMS-TEMPLATES.md`; контракт `docs/API.md`, «Вход клиента» и «Служебные маршруты».
 - Провайдер выбирает `SMS_PROVIDER` (`sms/sms-config.ts`: `resolveSmsProviderName`, `isSmsConfigured`, `smsEnvIssues`):
-  `eskiz` (после договора; значение по умолчанию в production), `smsxabarnoma` (временно, до Eskiz), `telegram` (коды
+  `eskiz` (после договора; значение по умолчанию в production), `devsms` (временно, до Eskiz; только коды), `telegram` (коды
   в общий чат команды) и `console` (лог). `telegram` и `console` в production не стартуют (аудит S-01).
 - Каждый провайдер реализует `SmsTransport` (`providers/sms-provider.interface.ts`); снаружи только `SMS_PROVIDER` =
   `BudgetedSmsProvider`: потолки (`SmsBudgetService`), строка `sms_message` до отправки (`SmsMessageStore`), ответ
   провайдера в строку, при отказе отметка и тревога. `send(phone, text, { purpose, tenantId?, idempotencyKey?,
-  template? })`: `purpose` (`guest_otp`, `staff_otp`, `staff_notice`, `branch_escalation`) обязателен; задание очереди
-  передаёт стабильный `idempotencyKey` (`esc-sms:<orderId>`, `owner-notice:<jobId>`), код OTP каждый раз новое сообщение;
-  `template` (текст с `{code}`, `{brand}`) единственная форма текста, которую видит ops-чат.
-- smsxabarnoma (`providers/smsxabarnoma-sms.provider.ts`): `POST /sms/send` с `X-API-Key` и `Idempotency-Key`, телефон
-  без «+», `externalId` = id строки `sms_message`, `callbackUrl` при секрете и https `PUBLIC_API_URL`; таймаут 10 с, один
-  повтор только после обрыва без ответа (тот же ключ), редиректов нет. Ошибка только `SmsProviderError` (`reason`:
-  `auth`, `payment`, `forbidden`, `content_blocked`, `limit`, `rejected`, `unavailable`; повторять имеет смысл только
-  `unavailable`), ошибку axios с ключом не логируем и не пробрасываем. `PENDING_REVIEW` → `send` возвращает
-  `{ delayed: true }`, `otp/request` отдаёт `deliveryDelayed`.
+  template?, otp? })`: `purpose` (`guest_otp`, `staff_otp`) обязателен; код OTP каждый раз новое сообщение;
+  `template` (текст с `{code}`, `{brand}`) единственная форма текста, которую видит ops-чат; `otp` (`code`, `kind`:
+  `confirm | reset | register | login`, `brand`) у каждой SMS с кодом, его читает devsms (текст он игнорирует).
+  Не-OTP SMS нет: «у вас уже есть аккаунт» (`CustomerOtpService.requestWithoutDelivery`: код-пустышка, пауза и лимиты
+  как у обычной регистрации, ничего не уходит), уведомление владельцу и SMS филиалу не отправляются (шаг эскалации 120 с
+  пишет в ops-чат). Отличить занятый номер при регистрации можно по времени ответа и по сбою провайдера; принято.
+- devsms (`providers/devsms-sms.provider.ts`): `POST /api/sms/send` с `Authorization: Bearer`, `type: universal_otp`,
+  `template_type` по `kind` (1 подтверждение, 2 сброс пароля, 3 регистрация, 4 вход), `service_name` (`devsmsServiceName`:
+  название без апострофов и прочего, 2–50 символов, иначе `Xmenu`), `otp_code`, `callback_url` при секрете и https
+  `PUBLIC_API_URL`; телефон без «+». Ключа идемпотентности у этого вызова нет, поэтому повторов нет вообще (обрыв →
+  `unavailable`, гость просит новый код). Отказ названия (403, `charged: false`) один раз повторяется с `Xmenu`: 20 отказов
+  подряд приостанавливают OTP на сутки (403 `blocked_until` → `forbidden`, код `otp_suspended`), принятое название
+  обнуляет счёт. Таймаут 10 с, редиректов нет. Ошибка только `SmsProviderError` (`reason`: `auth`, `payment`, `forbidden`,
+  `content_blocked`, `limit`, `rejected`, `unavailable`; повторять имеет смысл только `unavailable`; нехватка баланса
+  приходит как 400 → `rejected`, о балансе предупреждает суточная проверка), ошибку axios с ключом не логируем и не
+  пробрасываем. `delayed` всегда `false`.
 - Гостю и владельцу любая ошибка провайдера → `503 sms_unavailable` (`CustomerOtpService`, ожидание 12 с). Тревоги
   `SmsAlertService`: одна на причину в час (Redis `sms:alert:*`), `auth`/`payment`/`forbidden`/`content_blocked` и лимит
-  ключа (`KEY_*`); при `payment` сразу читается баланс. Эскалация филиалу на неисправимый отказ пишет в ops-чат без
-  повтора, на `unavailable` задание повторяется; уведомление владельцу на неисправимый отказ кончает задание
-  (`UnrecoverableError`).
-- Статусы: вебхук `POST /sms/smsxabarnoma/:secret` (`SmsDeliveryReportService`): секрет за константное время, иначе 404;
-  из тела только `id`, статус из `GET /sms/:id`, запись `updateMany` по `provider_id`.
+  ключа (`KEY_*`); при `payment` сразу читается баланс.
+- Статусы: вебхук `POST /sms/devsms/:secret` (`SmsDeliveryReportService`): секрет за константное время, иначе 404;
+  из тела только `sms_id`, статус из `GET /api/sms/status`, запись `updateMany` по `provider_id`. Приходит ли отчёт для
+  universal OTP, документация DevSMS не говорит (проверить на живом ключе).
 - `sms_message` (`sms/models/sms-message.prisma`): без телефона и текста; `organization_id` с `SetNull`; срок 90 дней в
   `privacy-retention`. Задача `sms-daily` (09:00 Asia/Tashkent, `sms-daily.queue.ts`): строка `sms day: …` по назначениям
-  и при smsxabarnoma `GET /balance` (ниже `SMS_BALANCE_ALERT_THRESHOLD` → тревога). Других запросов баланса нет, кроме
-  реакции на 402.
+  и при devsms `GET /api/balance` (ниже `SMS_BALANCE_ALERT_THRESHOLD` → тревога). Других запросов баланса нет, кроме
+  реакции на отказ по оплате.
 - Каждый текст SMS в одну часть (70 символов UCS-2, 160 GSM-7) с самым длинным `smsBrand` кириллицей: `sms-parts.spec.ts`.
 
 ## Лимиты заказов гостя

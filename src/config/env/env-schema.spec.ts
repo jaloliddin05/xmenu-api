@@ -72,7 +72,7 @@ describe('validateEnv', () => {
     ['PLATFORM_DOMAIN', 'https://xmenu.uz', /host name/],
     ['SMS_PROVIDER', 'console', /not allowed/],
     ['SMS_PROVIDER', 'telegram', /not allowed/],
-    ['SMS_PROVIDER', 'smsxabarnoma', /SMSXABARNOMA_API_KEY/],
+    ['SMS_PROVIDER', 'devsms', /DEVSMS_API_KEY/],
     ['SMS_BALANCE_ALERT_THRESHOLD', 'lots', /integer/],
     ['OTP_DEV_MODE', 'true', /OTP_DEV_MODE/],
     ['DOMAIN_VERIFY_SKIP', 'true', /DOMAIN_VERIFY_SKIP/],
@@ -137,14 +137,14 @@ describe('validateEnv', () => {
     expect(off(devMin).sms).toBeUndefined();
   });
 
-  it('production with smsxabarnoma starts with its key, the official host and a webhook secret', () => {
+  it('production with devsms starts with its key, the official host and a webhook secret', () => {
     const env = {
       ...prodOk,
-      SMS_PROVIDER: 'smsxabarnoma',
+      SMS_PROVIDER: 'devsms',
       ESKIZ_EMAIL: '',
       ESKIZ_PASSWORD: '',
-      SMSXABARNOMA_API_KEY: 'sk_live',
-      SMSXABARNOMA_WEBHOOK_SECRET: secret('w'),
+      DEVSMS_API_KEY: 'tok_live',
+      DEVSMS_WEBHOOK_SECRET: secret('w'),
       SMS_BALANCE_ALERT_THRESHOLD: '30000',
     };
     const report = validateEnv(env);
@@ -153,9 +153,8 @@ describe('validateEnv', () => {
       true,
     );
     expect(
-      validateEnv({ ...env, SMSXABARNOMA_BASE_URL: 'https://fake.example' })
-        .errors,
-    ).toEqual([expect.stringContaining('SMSXABARNOMA_BASE_URL')]);
+      validateEnv({ ...env, DEVSMS_BASE_URL: 'https://fake.example' }).errors,
+    ).toEqual([expect.stringContaining('DEVSMS_BASE_URL')]);
   });
 
   it('development turns production-only rules into warnings or disabled features', () => {
