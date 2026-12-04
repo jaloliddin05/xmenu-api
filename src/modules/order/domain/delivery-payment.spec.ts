@@ -3,27 +3,27 @@ import {
   deliveryPaymentMethods,
   deliveryPaymentProblems,
   doorPaymentChoices,
-  doorPaymentMethods,
   isOnlineMethod,
   paidAtDoor,
   pickupPaymentMethods,
   providerDisableLeavesNoMethod,
 } from './delivery-payment';
 
-const ALL_ON = { cash: true, card: true, online: true };
+const ALL_ON = { cash: true, online: true };
 const KEYS = new Set(['click', 'payme']);
 
 describe('payment methods at delivery (docs/DELIVERY.md, W13-05)', () => {
   it.each([
-    ['own', ALL_ON, KEYS, ['cash', 'card', 'click', 'payme']],
-    ['both', ALL_ON, new Set(['payme']), ['cash', 'card', 'payme']],
+    // card (a card to the courier) is never offered any more (docs/PAYMENTS.md, section 2)
+    ['own', ALL_ON, KEYS, ['cash', 'click', 'payme']],
+    ['both', ALL_ON, new Set(['payme']), ['cash', 'payme']],
     // only external services deliver: nothing is paid at the door
     ['external', ALL_ON, KEYS, ['click', 'payme']],
-    ['external', { cash: true, card: true, online: false }, KEYS, []],
+    ['external', { cash: true, online: false }, KEYS, []],
     // online switched on, no keys: no online
-    ['own', { cash: false, card: true, online: true }, new Set(), ['card']],
+    ['own', { cash: false, online: true }, new Set(), []],
     // keys, but online switched off
-    ['own', { cash: true, card: false, online: false }, KEYS, ['cash']],
+    ['own', { cash: true, online: false }, KEYS, ['cash']],
   ] as const)(
     'courier mode %s, switches %j, providers %p → %j',
     (courierMode, deliveryPayment, providers, expected) => {
@@ -38,7 +38,8 @@ describe('payment methods at delivery (docs/DELIVERY.md, W13-05)', () => {
       'cash',
       'online',
     ]);
-    expect(deliveryPaymentKinds(['card'])).toEqual(['card']);
+    // an old card order offers no kind of its own
+    expect(deliveryPaymentKinds(['card'])).toEqual([]);
     expect(deliveryPaymentKinds([])).toEqual([]);
   });
 
@@ -64,7 +65,7 @@ describe('payment methods at delivery (docs/DELIVERY.md, W13-05)', () => {
 });
 
 describe('saving the switches or the courier mode', () => {
-  const OFF = { cash: true, card: false, online: false };
+  const OFF = { cash: true, online: false };
   const NO_KEYS = new Set<string>();
   const own = (deliveryPayment: typeof OFF) => ({
     courierMode: 'own' as const,
@@ -92,11 +93,7 @@ describe('saving the switches or the courier mode', () => {
 
   it('at least one switch stays on', () => {
     expect(
-      deliveryPaymentProblems(
-        own({ cash: false, card: false, online: false }),
-        OFF,
-        KEYS,
-      ),
+      deliveryPaymentProblems(own({ cash: false, online: false }), OFF, KEYS),
     ).toEqual([
       expect.objectContaining({
         field: 'deliveryPayment',
@@ -110,25 +107,24 @@ describe('saving the switches or the courier mode', () => {
     // (a) only online, its provider was disabled since
     [
       'own',
-      { cash: false, card: false, online: true },
-      { cash: false, card: false, online: true },
+      { cash: false, online: true },
+      { cash: false, online: true },
       'deliveryPayment',
     ],
     // (b) only external services deliver, only cash and card are on
     ['external', OFF, OFF, 'courierMode'],
-    ['external', { cash: true, card: true, online: false }, OFF, 'courierMode'],
     // (c) external services and online on, but no provider (online was on before)
     [
       'external',
-      { cash: false, card: false, online: true },
-      { cash: false, card: false, online: true },
+      { cash: false, online: true },
+      { cash: false, online: true },
       'deliveryPayment',
     ],
     // (b) and (c) at once: cash would work with own couriers, so the mode is the cause
     [
       'external',
-      { cash: true, card: false, online: true },
-      { cash: true, card: false, online: true },
+      { cash: true, online: true },
+      { cash: true, online: true },
       'courierMode',
     ],
   ] as const)(
@@ -150,7 +146,7 @@ describe('saving the switches or the courier mode', () => {
   );
 
   it('online with a provider keeps external services savable; both keeps cash', () => {
-    const online = { cash: false, card: false, online: true };
+    const online = { cash: false, online: true };
     expect(
       deliveryPaymentProblems(
         { courierMode: 'external', deliveryPayment: online },
@@ -170,7 +166,7 @@ describe('saving the switches or the courier mode', () => {
   it('online switched on without keys is reported once, not twice', () => {
     expect(
       deliveryPaymentProblems(
-        own({ cash: false, card: false, online: true }),
+        own({ cash: false, online: true }),
         OFF,
         NO_KEYS,
       ).map((p) => p.code),
@@ -179,7 +175,7 @@ describe('saving the switches or the courier mode', () => {
 });
 
 describe('disabling a provider', () => {
-  const ONLINE = { cash: false, card: false, online: true };
+  const ONLINE = { cash: false, online: true };
 
   it.each([
     // the last online provider is the only method: refused
@@ -190,13 +186,7 @@ describe('disabling a provider', () => {
     // cash stays
     ['own', { ...ONLINE, cash: true }, ['click'], 'click', false],
     // online is switched off: the provider gives the guest nothing
-    [
-      'external',
-      { cash: false, card: false, online: false },
-      ['click'],
-      'click',
-      false,
-    ],
+    ['external', { cash: false, online: false }, ['click'], 'click', false],
     // already nothing to offer (the provider is not enabled): not made worse
     ['own', ONLINE, ['payme'], 'click', false],
   ] as const)(
@@ -214,27 +204,11 @@ describe('disabling a provider', () => {
 });
 
 describe('payment buttons of the courier', () => {
-  it('the door methods follow the switches and the courier mode', () => {
-    expect(
-      doorPaymentMethods({ courierMode: 'own', deliveryPayment: ALL_ON }),
-    ).toEqual(['cash', 'card']);
-    expect(
-      doorPaymentMethods({ courierMode: 'external', deliveryPayment: ALL_ON }),
-    ).toEqual([]);
-  });
-
-  it('the chosen method first, the other one only if the venue takes it now; online: none', () => {
-    expect(doorPaymentChoices('cash', ['cash', 'card'])).toEqual([
-      'cash',
-      'card',
-    ]);
-    expect(doorPaymentChoices('card', ['cash', 'card'])).toEqual([
-      'card',
-      'cash',
-    ]);
-    expect(doorPaymentChoices('cash', ['cash'])).toEqual(['cash']);
-    // switched off after the order: the chosen method can still be marked
-    expect(doorPaymentChoices('card', [])).toEqual(['card']);
-    expect(doorPaymentChoices('click', ['cash', 'card'])).toEqual([]);
+  it('paid on receipt: banknotes and a card always, the chosen method first; online: none (docs/PAYMENTS.md, 5)', () => {
+    expect(doorPaymentChoices('cash')).toEqual(['cash', 'card']);
+    // an old order with a card to the courier
+    expect(doorPaymentChoices('card')).toEqual(['card', 'cash']);
+    expect(doorPaymentChoices('click')).toEqual([]);
+    expect(doorPaymentChoices('payme')).toEqual([]);
   });
 });

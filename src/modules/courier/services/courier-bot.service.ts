@@ -31,10 +31,7 @@ import {
 } from '../domain/courier-texts';
 import { CourierCardService } from './courier-card.service';
 import { OrderSettingsService } from 'src/modules/order/services/order-settings.service';
-import {
-  doorPaymentChoices,
-  doorPaymentMethods,
-} from 'src/modules/order/domain/delivery-payment';
+import { doorPaymentChoices } from 'src/modules/order/domain/delivery-payment';
 import { CourierShiftService } from './courier-shift.service';
 import { LiveEventBus } from 'src/modules/live/live-event-bus';
 
@@ -361,15 +358,12 @@ export class CourierBotService {
     });
     if (!order) return 'notYours';
 
-    // A payment button the card does not show now (the venue switched the method off): refused like a stale one
+    // A payment button the card does not show (a card for an online order): refused like a stale one
     if (
       order.courier_id === c.id &&
       (action.a === 'delivered' || action.a === 'delivered_card')
     ) {
-      const choices = doorPaymentChoices(
-        order.payment_method,
-        doorPaymentMethods(await this.settings.get(c.organization_id)),
-      );
+      const choices = doorPaymentChoices(order.payment_method);
       const wanted = action.a === 'delivered' ? 'cash' : 'card';
       if (choices.length ? !choices.includes(wanted) : wanted === 'card')
         return 'notAvailable';

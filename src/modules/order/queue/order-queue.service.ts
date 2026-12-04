@@ -10,6 +10,49 @@ import {
 
 export const ESCALATION_QUEUE = 'order-escalation';
 export const REFUND_QUEUE = 'order-refunds';
+const DEFAULT_REFUND_RETRY_DELAYS_MS = [2, 5, 10, 13].map((m) => m * 60_000);
+const DEFAULT_REFUND_REMINDER_MS = 24 * 3600 * 1000;
+
+/**
+ * Refund timings may be shortened by env (e2e stack only): REFUND_RETRY_DELAYS_SECONDS, a comma-separated list
+ * of positive integers, and REFUND_REMINDER_SECONDS. Anything invalid falls back to the defaults.
+ */
+export function refundRetryDelaysMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number[] {
+  const raw = env.REFUND_RETRY_DELAYS_SECONDS?.trim();
+  if (!raw) return DEFAULT_REFUND_RETRY_DELAYS_MS;
+  const seconds = raw.split(',').map((x) => Number(x.trim()));
+  return seconds.every((x) => Number.isInteger(x) && x > 0)
+    ? seconds.map((x) => x * 1000)
+    : DEFAULT_REFUND_RETRY_DELAYS_MS;
+}
+export function refundReminderMs(env: NodeJS.ProcessEnv = process.env): number {
+  const seconds = Number(env.REFUND_REMINDER_SECONDS);
+  return Number.isInteger(seconds) && seconds > 0
+    ? seconds * 1000
+    : DEFAULT_REFUND_REMINDER_MS;
+}
+
+/**
+ * A Click refund (docs/PAYMENTS.md, 4.2): the first attempt and 4 retries after network errors and 5xx, about
+ * 30 minutes in all; the last failure leaves the refund to a person (retries_exhausted).
+ */
+export const REFUND_RETRY_DELAYS_MS = refundRetryDelaysMs();
+export const REFUND_ATTEMPTS = REFUND_RETRY_DELAYS_MS.length + 1;
+/** Backoff type of refund jobs; the worker maps it with refundBackoff */
+export const REFUND_BACKOFF = 'refund';
+export const refundBackoff = (attemptsMade: number): number =>
+  REFUND_RETRY_DELAYS_MS[
+    Math.min(Math.max(attemptsMade, 1), REFUND_RETRY_DELAYS_MS.length) - 1
+  ];
+/** A refund that waits for a person is repeated to the venue once a day while it waits (PAYMENTS.md, 4.5) */
+export const REFUND_REMINDER_MS = refundReminderMs();
+export interface RefundJob {
+  orderId: string;
+  /** reminder jobs: the number of this reminder (1, 2, ...) */
+  reminder?: number;
+}
 export const GUEST_NOTIFICATION_QUEUE = 'guest-notifications';
 /** Order cards in couriers' chats (worker: courier module, CourierCardProcessor). */
 export const COURIER_CARD_QUEUE = 'courier-cards';
@@ -107,8 +150,8 @@ export class OrderQueueService implements OnModuleDestroy {
       defaultJobOptions: {
         removeOnComplete: true,
         removeOnFail: false,
-        attempts: 5,
-        backoff: { type: 'exponential', delay: 60_000 },
+        attempts: REFUND_ATTEMPTS,
+        backoff: { type: REFUND_BACKOFF },
       },
     }));
   }
@@ -210,10 +253,28 @@ export class OrderQueueService implements OnModuleDestroy {
 
   enqueueRefund(orderId: string) {
     return this.safe('enqueueRefund', () =>
+      this.refundQueue.add('refund', { orderId } satisfies RefundJob, {
+        jobId: `refund-${orderId}`,
+      }),
+    );
+  }
+
+  /**
+   * The next daily reminder of a refund that waits for a person: a one-off job at a known moment, which reads
+   * the payment status when it runs and schedules the next one only while the refund still waits.
+   */
+  scheduleRefundReminder(orderId: string, reminder: number) {
+    return this.safe('scheduleRefundReminder', () =>
       this.refundQueue.add(
-        'refund',
-        { orderId },
-        { jobId: `refund-${orderId}` },
+        'reminder',
+        { orderId, reminder } satisfies RefundJob,
+        {
+          jobId: `refund-remind-${orderId}-${reminder}`,
+          delay: REFUND_REMINDER_MS,
+          attempts: 3,
+          backoff: { type: 'exponential', delay: 60_000 },
+          removeOnFail: 100,
+        },
       ),
     );
   }

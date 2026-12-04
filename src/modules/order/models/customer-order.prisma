@@ -33,6 +33,15 @@ model customer_order {
   payment_method     OrderPaymentMethod
   payment_status     OrderPaymentStatus
   payment_expires_at DateTime?
+  // Cash orders on completed: how the guest actually paid (docs/PAYMENTS.md, section 5); null for online orders
+  settled_with       SettledWith?
+  // Refunds (docs/PAYMENTS.md, section 3): why a person must return the money, who returned it and when
+  refund_manual_reason RefundManualReason?
+  refund_source        RefundSource?
+  refunded_at          DateTime?
+  // Manual refunds: the staff member who marked it and their note (no guest data)
+  refunded_by_staff_id String?
+  refund_note          String? @db.VarChar(200)
 
   currency        String
   subtotal        Int
@@ -104,6 +113,7 @@ model customer_order {
   @@index([courier_id, status])
   @@index([courier_shift_id, status])
   @@index([organization_id, external_handed_at])
+  @@index([organization_id, payment_status])
 }
 
 model customer_order_item {

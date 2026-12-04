@@ -1,8 +1,9 @@
 /**
- * Payment methods of an order and which of them a venue offers at delivery (docs/DELIVERY.md, "Настройки"):
- * the venue switches cash, a card to the courier and online on and off; cash and card are paid at the door,
- * so they need own couriers (an external service collects nothing for the venue); online needs a connected
- * provider. Pickup is not governed by these settings.
+ * Payment methods of an order and which of them a venue offers at delivery (docs/DELIVERY.md, "Настройки";
+ * docs/PAYMENTS.md, "Способы оплаты"): the venue switches cash ("pay on receipt") and online on and off; cash is
+ * paid at the door, so it needs own couriers (an external service collects nothing for the venue); online needs a
+ * connected provider. Pickup is not governed by these settings. `card` (a card to the courier) is no longer offered:
+ * old orders keep it, and how a cash order was actually paid is marked on handing over (settled_with).
  */
 export const PAYMENT_METHODS = ['cash', 'card', 'click', 'payme'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -11,12 +12,11 @@ export const ONLINE_PROVIDERS = ['click', 'payme'] as const;
 export type OnlineProvider = (typeof ONLINE_PROVIDERS)[number];
 
 /** The kinds the venue switches on and off, and the guest sees in GET /tenant/config */
-export const DELIVERY_PAYMENT_KINDS = ['cash', 'card', 'online'] as const;
+export const DELIVERY_PAYMENT_KINDS = ['cash', 'online'] as const;
 export type DeliveryPaymentKind = (typeof DELIVERY_PAYMENT_KINDS)[number];
 
 export interface DeliveryPaymentSettings {
   cash: boolean;
-  card: boolean;
   online: boolean;
 }
 
@@ -26,7 +26,7 @@ export interface DeliveryPaymentState {
   deliveryPayment: DeliveryPaymentSettings;
 }
 
-/** Cash or a card to the courier: paid at the door, no online payment step */
+/** Cash (or a card to the courier, old orders): paid on receipt, no online payment step */
 export const paidAtDoor = (method: string): method is 'cash' | 'card' =>
   method === 'cash' || method === 'card';
 
@@ -41,7 +41,6 @@ export function deliveryPaymentMethods(
   const atDoor = settings.courierMode !== 'external';
   const out: PaymentMethod[] = [];
   if (atDoor && settings.deliveryPayment.cash) out.push('cash');
-  if (atDoor && settings.deliveryPayment.card) out.push('card');
   if (settings.deliveryPayment.online)
     out.push(...ONLINE_PROVIDERS.filter((p) => providers.has(p)));
   return out;
@@ -52,9 +51,7 @@ export function deliveryPaymentKinds(
   methods: readonly PaymentMethod[],
 ): DeliveryPaymentKind[] {
   return DELIVERY_PAYMENT_KINDS.filter((k) =>
-    k === 'online'
-      ? methods.some(isOnlineMethod)
-      : methods.includes(k as PaymentMethod),
+    k === 'online' ? methods.some(isOnlineMethod) : methods.includes(k),
   );
 }
 
@@ -68,8 +65,8 @@ export function pickupPaymentMethods(
 /**
  * Saving the switches or the courier mode (the state after the save): online cannot be switched on without
  * a connected provider; at least one switch must stay on; and the guest must be left at least one method
- * (W13F-04): online only with a provider, cash and card not while only external services deliver.
- * The field names the cause: the courier mode when cash or card are on but nobody collects them.
+ * (W13F-04): online only with a provider, cash not while only external services deliver.
+ * The field names the cause: the courier mode when cash is on but nobody collects it.
  */
 export function deliveryPaymentProblems(
   next: DeliveryPaymentState,
@@ -84,7 +81,7 @@ export function deliveryPaymentProblems(
       code: 'online_payment_not_connected',
       message: 'Online payment is not connected',
     });
-  if (!pay.cash && !pay.card && !pay.online)
+  if (!pay.cash && !pay.online)
     problems.push({
       field: 'deliveryPayment',
       code: 'delivery_payment_required',
@@ -93,7 +90,7 @@ export function deliveryPaymentProblems(
   if (!problems.length && !deliveryPaymentMethods(next, providers).length)
     problems.push({
       field:
-        next.courierMode === 'external' && (pay.cash || pay.card)
+        next.courierMode === 'external' && pay.cash
           ? 'courierMode'
           : 'deliveryPayment',
       code: 'delivery_payment_none_available',
@@ -117,21 +114,11 @@ export const providerDisableLeavesNoMethod = (
     new Set([...providers].filter((p) => p !== provider)),
   ).length === 0;
 
-/** Cash and card the venue takes at the door now (none while only external services deliver) */
-export const doorPaymentMethods = (
-  settings: DeliveryPaymentState,
-): ('cash' | 'card')[] =>
-  deliveryPaymentMethods(settings, new Set()).filter(paidAtDoor);
-
 /**
- * What the courier may mark at the door: the method the guest chose first, then the other one the venue
- * takes now (the guest decides at the door). Online orders: none, the courier just delivers.
+ * What the courier may mark at the door: banknotes or a card, the method the guest chose first (the guest
+ * decides at the door; docs/PAYMENTS.md, section 5). Online orders: none, the courier just delivers.
  */
-export function doorPaymentChoices(
-  paymentMethod: string,
-  doorMethods: readonly ('cash' | 'card')[],
-): ('cash' | 'card')[] {
+export function doorPaymentChoices(paymentMethod: string): ('cash' | 'card')[] {
   if (!paidAtDoor(paymentMethod)) return [];
-  const other = paymentMethod === 'cash' ? 'card' : 'cash';
-  return doorMethods.includes(other) ? [paymentMethod, other] : [paymentMethod];
+  return paymentMethod === 'card' ? ['card', 'cash'] : ['cash', 'card'];
 }

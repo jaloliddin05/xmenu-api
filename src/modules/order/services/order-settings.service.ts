@@ -71,7 +71,6 @@ export class OrderSettingsService {
       courierMode: row.courier_mode,
       deliveryPayment: {
         cash: row.delivery_pay_cash,
-        card: row.delivery_pay_card,
         online: row.delivery_pay_online,
       },
       acceptanceTimeoutSeconds: row.acceptance_timeout_seconds,

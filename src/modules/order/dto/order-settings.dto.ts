@@ -40,16 +40,18 @@ export class PayRateDto {
 export class DeliveryPaymentDto {
   @ApiProperty({
     description:
-      'Cash to the courier. Not offered while only external services deliver',
+      'Pay on receipt (the guest pays the courier with banknotes or a card; docs/PAYMENTS.md). Not offered while only external services deliver',
   })
   @IsBoolean()
   readonly cash: boolean;
-  @ApiProperty({
+  @ApiPropertyOptional({
+    deprecated: true,
     description:
-      'A card to the courier at the door. Not offered while only external services deliver',
+      'Removed: a card to the courier is no longer a separate method (docs/PAYMENTS.md). Accepted and ignored',
   })
+  @IsOptional()
   @IsBoolean()
-  readonly card: boolean;
+  readonly card?: boolean;
   @ApiProperty({
     description:
       'Online (Click, Payme). Switching it on needs a connected provider: 400 invalid_settings, field code online_payment_not_connected',

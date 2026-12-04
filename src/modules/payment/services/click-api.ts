@@ -1,15 +1,16 @@
 import { createHash } from 'crypto';
 import axios from 'axios';
 import { ClickConfig } from '../domain/payment-url';
+import { clickApiBaseUrl } from '../domain/click-api-url';
+import { ClickHttpResult } from '../domain/click-refund';
 
 /**
- * Click Merchant API: to'lovni qaytarish (reversal).
- *   DELETE https://api.click.uz/v2/merchant/payment/reversal/{service_id}/{payment_id}
+ * Click Merchant API (docs.click.uz/merchant-api): the payment status and its reversal (refund).
+ *   GET    {base}/v2/merchant/payment/status/{service_id}/{payment_id}
+ *   DELETE {base}/v2/merchant/payment/reversal/{service_id}/{payment_id}
  *   Auth: <merchant_user_id>:<sha1(timestamp + secret_key)>:<timestamp>
- * payment_id — Click'ning click_paydoc_id si (prepare/complete'da keladi).
- *
- * DIQQAT: Click sandbox'ida tekshirilmagan — merchant akkaunt bilan birinchi
- * qaytarishni test rejimida sinab ko'ring (docs/BACKEND_ORDERS.md).
+ * payment_id is Click's click_paydoc_id (sent in prepare/complete). The answer is returned as is and classified
+ * by domain/click-refund.ts; nothing here throws on an HTTP error. Not checked on a live Click yet.
  */
 export function clickAuthHeader(
   cfg: Pick<ClickConfig, 'merchantUserId' | 'secretKey'>,
@@ -21,27 +22,43 @@ export function clickAuthHeader(
   return `${cfg.merchantUserId}:${digest}:${nowSeconds}`;
 }
 
-export async function clickReversePayment(
+const TIMEOUT_MS = 15_000;
+
+function call(
+  method: 'GET' | 'DELETE',
   cfg: ClickConfig,
+  action: 'status' | 'reversal',
   paymentId: string,
-): Promise<void> {
-  const { data } = await axios.delete<{
-    error_code?: number;
-    error_note?: string;
-  }>(
-    `https://api.click.uz/v2/merchant/payment/reversal/${encodeURIComponent(cfg.serviceId)}/${encodeURIComponent(paymentId)}`,
-    {
+): Promise<ClickHttpResult> {
+  const url = `${clickApiBaseUrl()}/v2/merchant/payment/${action}/${encodeURIComponent(cfg.serviceId)}/${encodeURIComponent(paymentId)}`;
+  return axios
+    .request<unknown>({
+      method,
+      url,
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
         Auth: clickAuthHeader(cfg),
       },
-      timeout: 15000,
-    },
-  );
-  if (data?.error_code !== 0) {
-    throw new Error(
-      `Click reversal rejected: ${data?.error_code} ${data?.error_note ?? ''}`,
+      timeout: TIMEOUT_MS,
+      maxRedirects: 0,
+      proxy: false,
+      // Every HTTP status is an answer to classify
+      validateStatus: () => true,
+    })
+    .then(
+      (r) => ({ httpStatus: r.status, body: r.data }),
+      // The axios error carries the request headers (the Auth digest): only its code and message go on
+      (e: { code?: string; message?: string }) => ({
+        httpStatus: null,
+        body: null,
+        error: e.code ?? e.message ?? 'request failed',
+      }),
     );
-  }
 }
+
+export const clickPaymentStatus = (cfg: ClickConfig, paymentId: string) =>
+  call('GET', cfg, 'status', paymentId);
+
+export const clickReversePayment = (cfg: ClickConfig, paymentId: string) =>
+  call('DELETE', cfg, 'reversal', paymentId);

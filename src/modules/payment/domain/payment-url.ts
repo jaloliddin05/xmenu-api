@@ -57,7 +57,24 @@ export function buildPaymeUrl(
   return `https://checkout.paycom.uz/${Buffer.from(parts.join(';')).toString('base64')}`;
 }
 
-/** MINIAPP_RETURN_URL ("https://.../order/{orderId}") yoki MINIAPP_URL + /order/{orderId}; sozlanmagan bo'lsa undefined. */
+/**
+ * Where the payment page returns a guest of the venue site (docs/PAYMENTS.md, F5): the venue's own site, its
+ * primary domain or {slug}.PLATFORM_DOMAIN; undefined when neither is known (no PLATFORM_DOMAIN in development).
+ */
+export function siteReturnUrl(
+  orderId: string,
+  venue: { slug: string; primaryDomain: string | null },
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const platform = env.PLATFORM_DOMAIN?.trim();
+  const host =
+    venue.primaryDomain ?? (platform ? `${venue.slug}.${platform}` : null);
+  return host
+    ? `https://${host}/order/${encodeURIComponent(orderId)}`
+    : undefined;
+}
+
+/** Mini App: MINIAPP_RETURN_URL ("https://.../order/{orderId}") or MINIAPP_URL + /order/{orderId}; undefined when unset. */
 export function resolveReturnUrl(
   orderId: string,
   env: NodeJS.ProcessEnv = process.env,

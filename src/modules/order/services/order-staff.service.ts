@@ -25,6 +25,7 @@ import {
   doorWaitEndsAt,
 } from '../domain/delivery-timers';
 import { AppException } from 'src/infra/errors/app-exception';
+import { fieldError } from 'src/infra/validators/validation-errors';
 import { posReminders } from './pos-reminders';
 import { loadKitchenMode } from '../domain/kitchen';
 
@@ -37,11 +38,15 @@ const INCLUDE = {
   events: { orderBy: { id: 'asc' } },
 } satisfies Prisma.customer_orderInclude;
 
+/** How the guest paid a cash order on handing over (docs/PAYMENTS.md, section 5) */
+export type SettledWithName = 'cash' | 'card';
+
 export type RestaurantAction =
   | { type: 'accept' }
-  | { type: 'reject'; reason?: string }
-  | { type: 'next' }
-  | { type: 'set'; status: OrderStatusName };
+  /** refund: false keeps the payment of an order cancelled after accepting (docs/PAYMENTS.md, 4.1) */
+  | { type: 'reject'; reason?: string; refund?: boolean }
+  | { type: 'next'; settledWith?: SettledWithName }
+  | { type: 'set'; status: OrderStatusName; settledWith?: SettledWithName };
 
 type StaffOrderRow = Prisma.customer_orderGetPayload<{
   include: typeof INCLUDE;
@@ -154,6 +159,16 @@ export class OrderStaffService {
       pickedUpAt: order.picked_up_at?.toISOString() ?? null,
       doorWaitEndsAt: doorEnds?.toISOString() ?? null,
       cashCollected: order.cash_collected,
+      // Payment and refund as they are (docs/PAYMENTS.md, sections 3 and 5)
+      paymentStatus: order.payment_status,
+      settledWith: order.settled_with,
+      refund: {
+        manualReason: order.refund_manual_reason,
+        source: order.refund_source,
+        refundedAt: order.refunded_at?.toISOString() ?? null,
+        refundedByStaffId: order.refunded_by_staff_id,
+        note: order.refund_note,
+      },
       // The order in iiko (docs/API.md, "Передача заказа в iiko"); null when the branch has no iiko
       pos: order.pos_order ? toPosView(order.pos_order) : null,
       external:
@@ -326,12 +341,29 @@ export class OrderStaffService {
         id,
         ...(organizationId ? { organization_id: organizationId } : {}),
       },
-      select: { status: true, fulfillment: true, organization_id: true },
+      select: {
+        status: true,
+        fulfillment: true,
+        organization_id: true,
+        payment_status: true,
+      },
     });
     if (!order)
       throw new AppException('not_found', { message: 'Order not found' });
 
     const current = order.status as OrderStatusName;
+    // A paid order cancelled after accepting: the reason is required (docs/PAYMENTS.md, 4.1)
+    if (
+      action.type === 'reject' &&
+      !action.reason?.trim() &&
+      order.payment_status === 'paid' &&
+      current !== 'pending_acceptance'
+    )
+      throw fieldError(
+        'reason',
+        'required',
+        'The reason is required to cancel a paid order',
+      );
     if (expectedStatus && current !== expectedStatus)
       return { changed: false, status: current, conflict: true };
     const from = expectedStatus ?? current;
@@ -355,6 +387,11 @@ export class OrderStaffService {
       expectedFrom: expectedStatus,
       reason:
         action.type === 'reject' ? (action.reason ?? 'declined') : undefined,
+      refund: action.type === 'reject' ? action.refund : undefined,
+      settledWith:
+        action.type === 'next' || action.type === 'set'
+          ? action.settledWith
+          : undefined,
       override,
     };
     try {

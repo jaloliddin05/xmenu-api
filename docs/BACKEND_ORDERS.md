@@ -37,8 +37,9 @@ npx prisma migrate deploy   # 20261010090000_branches_orders_payments
 | `TELEGRAM_WEBHOOK_SECRET` | для кнопок | `secret_token` webhook'а; без него эндпоинт отвечает `503 platform_misconfigured` (`feature: order_notifications`) |
 | `PUBLIC_API_URL` | да | публичный адрес API: абсолютные URL картинок меню, адреса вебхуков в `GET /payment-provider` |
 | `PUBLIC_FILES_URL` | нет | если картинки отдаются с другого домена/CDN |
-| `MINIAPP_URL` / `MINIAPP_RETURN_URL` | желательно | куда Click/Payme возвращают клиента (`…/order/{orderId}`) |
-| `OPS_CHAT_ID` (или `XMENU_CHAT_ID`) | желательно | чат команды: ручной возврат Payme, провал возврата Click, у филиала нет телефона для SMS эскалации |
+| `MINIAPP_URL` / `MINIAPP_RETURN_URL` | желательно | куда Click/Payme возвращают гостя Mini App (`…/order/{orderId}`); гость сайта возвращается на сайт заведения (`https://<домен или {slug}.PLATFORM_DOMAIN>/order/{orderId}`) |
+| `CLICK_MERCHANT_API_BASE_URL` | нет | база Merchant API Click (статус и reversal), по умолчанию и в production только `https://api.click.uz`; в тестах и e2e фейк |
+| `OPS_CHAT_ID` (или `XMENU_CHAT_ID`) | желательно | чат команды: возврат Click не прошёл за все повторы, у филиала нет телефона для SMS эскалации |
 | `REDIS_URL` или `REDIS_HOST/PORT/PASSWORD` | да | очереди; раньше `bull.config` читал только host/port — с паролем очереди не работали |
 | `ORDER_QUEUES=off` | нет | локально без Redis: эскалация и авто-отмена не работают (срок оплаты всё равно проверяется при чтении заказа) |
 
@@ -77,10 +78,12 @@ cancelled — из awaiting_payment, payment_failed, pending_acceptance, accepte
 авто-отмена и возврат. Робозвонка в цепочке нет; задачи `esc-call`, поставленные до его удаления, молча
 пропускаются. Каждая задача перечитывает статус и ничего не делает, если заказ уже принят/отменён.
 
-**Возвраты** (очередь `order-refunds`, 5 попыток с экспоненциальной паузой):
-Click — автоматически через Merchant API (reversal). Payme — мерчант вернуть деньги сам **не может**
-(возврат инициирует Payme через `CancelTransaction`): заказ остаётся `refund_pending`,
-в ops-чат уходит просьба вернуть вручную.
+**Возвраты** (`../../docs/PAYMENTS.md`, `API.md`, «Оплата онлайн и возвраты»): Click — автоматически через Merchant
+API (status, затем reversal; очередь `order-refunds`, 4 повтора за ~30 минут), отказ по условиям и исчерпанные
+повторы → `refund_manual`. Payme — мерчант вернуть деньги сам **не может**: отмена сразу ставит `refund_manual`
+(`payme_cabinet`), заведение отменяет платёж в кабинете Payme Business, Payme вызывает `CancelTransaction` →
+`refunded`. О `refund_manual` заведение узнаёт в чате филиала и по web push, раз в сутки повтор; «Деньги возвращены
+вручную» — `POST /order/:id/refund/manual`.
 
 ## Безопасность
 

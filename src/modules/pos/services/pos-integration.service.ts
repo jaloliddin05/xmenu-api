@@ -160,7 +160,7 @@ export class PosIntegrationService {
   private async stepsOf(row: Row) {
     const settings = await this.prisma.organization_order_settings.findUnique({
       where: { organization_id: row.organization_id },
-      select: { delivery_pay_card: true, delivery_pay_online: true },
+      select: { delivery_pay_online: true },
     });
     if (!settings)
       throw new AppException('settings_missing', {
