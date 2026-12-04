@@ -151,6 +151,9 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   // Retention of personal data (modules/privacy/retention-cutoffs.ts)
   int('ORDER_PII_RETENTION_DAYS'),
   int('PAYMENT_FAILED_TTL_HOURS'),
+  // Refund timings, shortened only by the e2e stack: order-queue.service.ts (refundRetryDelaysMs)
+  str('REFUND_RETRY_DELAYS_SECONDS'),
+  int('REFUND_REMINDER_SECONDS'),
   int('APPLICATION_RETENTION_DAYS'),
   // Payments
   { name: 'PAYMENT_CONFIG_KEY', kind: 'key32', required: 'production' },

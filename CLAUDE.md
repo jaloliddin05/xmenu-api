@@ -28,7 +28,7 @@ Env: см. `.env.example` (полный; тест сверяет его со с�
 `https://api.telegram.org`), `IIKO_APP_ID` + `IIKO_CLIENT_SECRET` (приложение интегратора iiko, одно на платформу; без
 них `platform_misconfigured`, `feature: pos`), `IIKO_API_BASE_URL` (`infra/iiko/iiko-api-url.ts`; фейк в тестах, в production
 только `https://` на хосте из `IIKO_OFFICIAL_API_HOSTS`), `IIKO_IMAGE_HOSTS` (хосты фото меню iiko, пусто = любой публичный), `OPS_CHAT_ID`, `ORDER_QUEUES`,
-`ORDER_ACTIVE_LIMIT_PER_CUSTOMER` + `ORDER_HOURLY_LIMIT_PER_CUSTOMER` (лимиты заказов гостя), `PAYMENT_FAILED_TTL_HOURS` (через сколько часов брошенный `payment_failed` отменяется, 24), `ORDER_PII_RETENTION_DAYS` + `APPLICATION_RETENTION_DAYS` (сроки хранения ПДн, по 365), `SMS_DAILY_LIMIT_PLATFORM` +
+`ORDER_ACTIVE_LIMIT_PER_CUSTOMER` + `ORDER_HOURLY_LIMIT_PER_CUSTOMER` (лимиты заказов гостя), `PAYMENT_FAILED_TTL_HOURS` (через сколько часов брошенный `payment_failed` отменяется, 24), `REFUND_RETRY_DELAYS_SECONDS` + `REFUND_REMINDER_SECONDS` (паузы повторов возврата Click и напоминание; по умолчанию 2/5/10/13 минут и 24 ч, сокращает только стек e2e), `ORDER_PII_RETENTION_DAYS` + `APPLICATION_RETENTION_DAYS` (сроки хранения ПДн, по 365), `SMS_DAILY_LIMIT_PLATFORM` +
 `SMS_DAILY_LIMIT_TENANT` (суточные потолки SMS, в production обязательны), `DEVSMS_API_KEY` + `DEVSMS_BASE_URL` +
 `DEVSMS_WEBHOOK_SECRET` + `SMS_BALANCE_ALERT_THRESHOLD` (провайдер devsms, раздел «SMS»), `SWAGGER_ENABLED`,
 `MINIAPP_URL`, `CLICK_MERCHANT_API_BASE_URL` (база Merchant API Click для возвратов, `payment/domain/click-api-url.ts`; фейк в
