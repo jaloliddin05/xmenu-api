@@ -2,6 +2,8 @@ import {
   buildCustomerText,
   buildDeliveryAlertText,
   buildRestaurantKeyboard,
+  buildRefundManualText,
+  buildPaymentRefundedText,
   buildRestaurantText,
   CALLBACK,
   callbackData,
@@ -309,5 +311,48 @@ describe('anonymized order', () => {
     const text = buildRestaurantText(order({ phone: null }));
     expect(text).not.toContain('📞');
     expect(text).not.toContain('null');
+  });
+});
+
+describe('handing over an order paid on receipt (docs/PAYMENTS.md, section 5)', () => {
+  const id = '11111111-1111-1111-1111-111111111111';
+
+  it('a cash pickup ready: two buttons, banknotes or a card, each with the status it was drawn for', () => {
+    const kb = buildRestaurantKeyboard(
+      order({ status: 'ready', fulfillment: 'pickup', payment_method: 'cash' }),
+    )!;
+    expect(kb.inline_keyboard[0].map((b) => [b.text, b.callback_data])).toEqual(
+      [
+        ['🏁 Выдан · наличные', `o:hc:ready:${id}`],
+        ['🏁 Выдан · картой', `o:hk:ready:${id}`],
+      ],
+    );
+  });
+
+  it('an online pickup keeps one "handed over" button', () => {
+    const kb = buildRestaurantKeyboard(
+      order({
+        status: 'ready',
+        fulfillment: 'pickup',
+        payment_method: 'payme',
+      }),
+    )!;
+    expect(kb.inline_keyboard[0].map((b) => b.callback_data)).toEqual([
+      `o:n:ready:${id}`,
+    ]);
+  });
+});
+
+describe('refund texts for the branch chat (docs/PAYMENTS.md, 4.5)', () => {
+  it('number, sum and what to do; a reminder says so; no guest data to put there', () => {
+    const t = buildRefundManualText(1042, 125_000, 'payme_cabinet');
+    expect(t).toContain('возврат по заказу №1042');
+    expect(t).toContain('125 000 сум');
+    expect(t).toContain('Payme Business');
+    expect(t).toContain('Деньги возвращены вручную');
+    expect(buildRefundManualText(7, 1000, 'provider_rejected', true)).toContain(
+      'Напоминание',
+    );
+    expect(buildPaymentRefundedText(7)).toContain('Payme вернул деньги');
   });
 });

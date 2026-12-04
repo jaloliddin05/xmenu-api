@@ -2,6 +2,7 @@ import { revalidateEnvIssues } from 'src/modules/revalidate-queue/revalidate-con
 import { domainEnvIssues } from 'src/modules/tenant-domain/domain-config';
 import { telegramApiEnvIssues } from 'src/infra/telegram/telegram-api-url';
 import { iikoApiEnvIssues } from 'src/infra/iiko/iiko-api-url';
+import { clickApiEnvIssues } from 'src/modules/payment/domain/click-api-url';
 import {
   isSmsConfigured,
   SMS_PROVIDER_NAMES,
@@ -155,6 +156,8 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   { name: 'PAYMENT_CONFIG_KEY', kind: 'key32', required: 'production' },
   url('MINIAPP_RETURN_URL'),
   url('MINIAPP_URL'),
+  // format and production rule (the official host only): clickApiEnvIssues
+  str('CLICK_MERCHANT_API_BASE_URL'),
   // POS (iiko): one integrator application for the whole platform
   secret('IIKO_APP_ID'),
   secret('IIKO_CLIENT_SECRET'),
@@ -408,6 +411,7 @@ export function validateEnv(env: Env = process.env): EnvReport {
     smsEnvIssues(env),
     telegramApiEnvIssues(env),
     iikoApiEnvIssues(env),
+    clickApiEnvIssues(env),
     domainEnvIssues(env),
     revalidateEnvIssues(env),
     trustProxyEnvIssues(env),

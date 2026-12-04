@@ -196,7 +196,7 @@ export class TenantFulfillmentDto {
     isArray: true,
     example: ['cash'],
     description:
-      'Payment methods for delivery orders: the ones the venue switched on (order settings), without cash and card while only external services deliver, without online while no provider is connected. The exact online providers come from GET /checkout-config',
+      'Payment methods for delivery orders: the ones the venue switched on (order settings), without cash while only external services deliver, without online while no provider is connected; card is no longer offered (docs/PAYMENTS.md). The exact online providers come from GET /checkout-config',
   })
   deliveryPaymentMethods: DeliveryPaymentKind[];
 

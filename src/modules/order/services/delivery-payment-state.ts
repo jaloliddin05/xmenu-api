@@ -15,7 +15,6 @@ export async function readDeliveryPayment(
       select: {
         courier_mode: true,
         delivery_pay_cash: true,
-        delivery_pay_card: true,
         delivery_pay_online: true,
       },
     }),
@@ -33,7 +32,6 @@ export async function readDeliveryPayment(
     courierMode: row.courier_mode,
     deliveryPayment: {
       cash: row.delivery_pay_cash,
-      card: row.delivery_pay_card,
       online: row.delivery_pay_online,
     },
     providers: new Set(providers.map((p) => p.provider)),

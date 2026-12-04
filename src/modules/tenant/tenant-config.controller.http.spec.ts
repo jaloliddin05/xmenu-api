@@ -42,12 +42,11 @@ const settings = (over: Record<string, unknown> = {}) => ({
   map_bounds: null,
   ...over,
 });
-const ordering = (courierMode = 'own', pay = { cash: true, card: false }) => ({
+const ordering = (courierMode = 'own', pay = { cash: true }) => ({
   min_order_pickup: 0,
   delivery_price_step: 100,
   courier_mode: courierMode,
   delivery_pay_cash: pay.cash,
-  delivery_pay_card: pay.card,
   delivery_pay_online: true,
   acceptance_timeout_seconds: 300,
   payment_timeout_seconds: 900,
@@ -420,20 +419,20 @@ describe('GET /tenant/config', () => {
   });
 
   it('payment at delivery follows the venue switches, the courier mode and the connected providers (W13-05)', async () => {
-    orderRows[FULL] = ordering('both', { cash: false, card: true });
+    orderRows[FULL] = ordering('both', { cash: false });
     // online is switched on, but no provider is connected yet
     let { fulfillment } = (await config(FULL).expect(200)).body;
     expect(fulfillment).toMatchObject({
-      deliveryPaymentMethods: ['card'],
+      deliveryPaymentMethods: [],
       cashOnDelivery: false,
     });
 
     providers[FULL] = ['payme'];
     ({ fulfillment } = (await config(FULL).expect(200)).body);
-    expect(fulfillment.deliveryPaymentMethods).toEqual(['card', 'online']);
+    expect(fulfillment.deliveryPaymentMethods).toEqual(['online']);
 
     // only external services: nothing is paid at the door
-    orderRows[FULL] = ordering('external', { cash: true, card: true });
+    orderRows[FULL] = ordering('external', { cash: true });
     app.get(OrderSettingsService).invalidate(FULL); // the settings are cached for 30 s
     ({ fulfillment } = (await config(FULL).expect(200)).body);
     expect(fulfillment).toMatchObject({

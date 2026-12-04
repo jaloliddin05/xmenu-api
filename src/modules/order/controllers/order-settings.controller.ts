@@ -53,7 +53,6 @@ export class OrderSettingsController {
       courier_mode: dto.courierMode,
       ...(dto.deliveryPayment && {
         delivery_pay_cash: dto.deliveryPayment.cash,
-        delivery_pay_card: dto.deliveryPayment.card,
         delivery_pay_online: dto.deliveryPayment.online,
       }),
       acceptance_timeout_seconds: dto.acceptanceTimeoutSeconds,
@@ -77,7 +76,12 @@ export class OrderSettingsController {
         const problems = deliveryPaymentProblems(
           {
             courierMode: dto.courierMode ?? current.courierMode,
-            deliveryPayment: dto.deliveryPayment ?? current.deliveryPayment,
+            deliveryPayment: dto.deliveryPayment
+              ? {
+                  cash: dto.deliveryPayment.cash,
+                  online: dto.deliveryPayment.online,
+                }
+              : current.deliveryPayment,
           },
           current.deliveryPayment,
           current.providers,

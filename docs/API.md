@@ -398,9 +398,11 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | POST | `/order/{id}/pos/retry` | `orders` |  |  | ✓ | ✓ |
 | PUT | `/order/{id}/pos/street` | `orders` |  |  | ✓ | ✓ |
 | GET | `/order/{id}/pos/streets` | `orders` |  |  | ✓ | ✓ |
+| POST | `/order/{id}/refund/manual` | `orders` |  | step-up | ✓ | ✓ |
 | POST | `/order/{id}/reject` | `orders` |  |  | ✓ | ✓ |
 | POST | `/order/{id}/status` | `orders` |  |  | ✓ | ✓ |
 | GET | `/order/board` | `orders` |  |  | ✓ | ✓ |
+| GET | `/order/refunds` | `orders` |  |  | ✓ | ✓ |
 | DELETE | `/organization/{id}` | `venue` | `id` | step-up | ✓ | — |
 | GET | `/organization/{id}` | `venue` | `id` |  | ✓ | — |
 | PUT | `/organization/{id}` | `venue` | `id` |  | ✓ | — |
@@ -549,7 +551,7 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 - Заказ сразу закрывается: `status: handed_to_external`, исполнитель `restaurant`, `note: external_service`. Гость
   видит `externalService` (название, без суммы) и получает «Заказ №N передан в службу доставки <название>», если ему
   может писать бот заведения.
-- Заказ с оплатой у двери (`cash` или `card`): оператор отдельно отмечает, получило ли заведение деньги, один раз
+- Заказ с оплатой при получении (`cash`, у старых заказов `card`): оператор отдельно отмечает, получило ли заведение деньги, один раз
   (`external.cashReceived`, запись в журнале `external_cash_received` / `external_cash_not_received`). Онлайн, ещё не
   переданный или уже отмеченный заказ → `409 external_payment_not_pending`. При `courierMode: external` оплаты у двери
   нет, отметка на деле нужна в режимах `both` и `own`.
@@ -573,22 +575,25 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 
 После «Отказа гостя» таймера нет: решение сразу за оператором. В ответе персоналу: `readyAt`, `pickedUpAt`,
 `doorWaitEndsAt` (когда закончится ожидание у двери, только в эпизоде «Не дозвонился»), `cashCollected` (`cash` |
-`card` у доставленного заказа с оплатой у двери: что курьер отметил кнопкой).
+`card` у доставленного заказа с оплатой у двери: что курьер отметил кнопкой; то же значение в `settledWith`, раздел
+«Оплата онлайн и возвраты»).
 
 ### Оплата у двери: кнопки курьера
 
 Способы оплаты при доставке включает заведение (`deliveryPayment` в `/order-settings`, раздел «Настройки
-заведения»). Заказ с `paymentMethod: cash` или `card` оплачивается у двери; кнопки «Доставил»:
+заведения»). Заказ с `paymentMethod: cash` («Оплата при получении»; у старых заказов ещё `card`) оплачивается у двери;
+кнопки «Доставил»:
 
 | Заказ | Кнопки |
 |---|---|
-| `cash` | «Доставил, деньги получены»; «Доставил, оплачено картой», если заведение сейчас принимает карту курьеру |
-| `card` | «Доставил, оплачено картой»; «Доставил, деньги получены», если заведение сейчас принимает наличные |
+| `cash` | «Доставил, деньги получены», «Доставил, оплачено картой» |
+| `card` (старые заказы) | «Доставил, оплачено картой», «Доставил, деньги получены» |
 | онлайн | «Доставил» |
 
-Гость решает у двери: способ из заказа есть всегда, второй только включённый (и не при `courierMode: external`).
-Нажатие кнопки, которой на карточке нет, бот отклоняет («недоступно»), заказ не меняется. «К сдаче» в смене
-считается по отметке (`cashCollected: cash`), карта курьеру идёт в `cash.card` без сверки.
+Гость решает у двери: обе кнопки есть всегда (`../../docs/PAYMENTS.md`, раздел 5). Нажатие кнопки, которой на карточке
+нет (карта у онлайн-заказа), бот отклоняет («недоступно»), заказ не меняется. Отметка пишется в `cashCollected` и
+`settledWith`. «К сдаче» в смене считается по отметке (`cashCollected: cash`), карта курьеру идёт в `cash.card` без
+сверки.
 
 ### История заказа
 
@@ -750,6 +755,92 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 гостя). Принять, отклонить, отменить, «Выдан» и решения у двери не меняются. Статусы iiko двигают заказ сами (актор
 `pos`, `docs/IIKO.md`; `CookingStarted` → `preparing`). Кнопок кухни у такого заказа нет и в чате филиала.
 
+## Оплата онлайн и возвраты
+
+Спецификация: `../../docs/PAYMENTS.md` (корневой репозиторий). Деньги идут на мерчант-аккаунт заведения; возврат только
+полный. Ничего здесь не проверено на живых Click и Payme (песочниц и кабинетов нет).
+
+**Способы оплаты.** `cash` («Оплата при получении»), `click`, `payme`. `card` (карта курьеру) больше не выбирается:
+`GET /checkout-config` и `GET /tenant/config` его не отдают, `POST /orders` с ним → `422 payment_method_unavailable`;
+старые заказы с `card` читаются как есть.
+
+**Чем заплатили при получении** (`settledWith` в ответе персоналу: `cash` | `card` | `unknown` | `null`). Ставится при
+переходе заказа с `cash` (или старым `card`) в `completed`:
+
+| Кто выдаёт | Значение |
+|---|---|
+| оператор: `POST /order/{id}/advance` или `/status { status: "completed" }` | `settledWith` в теле (`cash` или `card`); без него `400 settled_with_required`, заказ не меняется |
+| чат филиала: кнопки «🏁 Выдан · наличные» / «🏁 Выдан · картой» (`o:hc:` / `o:hk:`) | по кнопке; старая одиночная кнопка «Выдан клиенту» у такого заказа отвечает «Кнопка устарела» и перерисовывает карточку |
+| курьер («Доставил, деньги получены» / «…оплачено картой») | как `cashCollected` |
+| касса (iiko, актор `pos`) | `unknown` |
+
+Онлайн-заказы `settledWith` не получают (`null`).
+
+**Статусы оплаты** (`paymentStatus`): `not_required`, `pending`, `paid`, `failed`, `cancelled`, `refund_pending`,
+`refund_manual`, `refunded`. Ответ персоналу (`GET /order/{id}`, `GET /order`) несёт настоящий статус и
+`refund { manualReason, source, refundedAt, refundedByStaffId, note }`:
+
+- `refund_manual` — деньги не вернулись сами, нужен человек; `refund.manualReason`: `payme_cabinet` (Payme: возврат
+  только из кабинета Payme Business), `provider_rejected` (Click отказал по условиям), `retries_exhausted` (Click не
+  ответил за все повторы), `provider_unknown` (нечего вызывать: нет ключей или id платежа);
+- `refunded` — `refund.source`: `provider` (reversal Click, `CancelTransaction` Payme) или `manual` (отметил
+  сотрудник: `refundedByStaffId`, `note` до 200 символов, без данных гостя), `refundedAt`.
+
+Гость (`GET /orders/{id}`) видит `refund_manual` как `refund_pending` («возвращаем») и `refundedAt` у `refunded`.
+Доска (`GET /order/board`) отдаёт `paymentStatus` у каждого заказа и `refundsWaitingCount` (сколько заказов
+заведения или филиала в `refund_manual`, за любой день).
+
+**Отмена оплаченного заказа** (`POST /order/{id}/reject`). Отмена не ждёт возврата: заказ сразу `cancelled`.
+
+| Когда | Тело | Оплата |
+|---|---|---|
+| до принятия (оператор, гость, автоотмена) | — | возврат всегда |
+| после принятия | `reason` обязателен (без него `400 validation_error`, поле `reason`, код `required`); `refund` (по умолчанию `true`) | `refund: false` → остаётся `paid` («деньги не возвращались») |
+| `completed` | — | возврат через Xmenu невозможен |
+
+Возврат Click → `refund_pending` и задание очереди `order-refunds`; Payme → сразу `refund_manual` / `payme_cabinet`.
+
+**Click** (задание `order-refunds`): платёж прошлого месяца (по времени оплаты, Asia/Tashkent; 1-го числа прошлый месяц
+ещё можно) → сразу `refund_manual` / `provider_rejected`, без вызова. Иначе `GET
+{CLICK_MERCHANT_API_BASE_URL}/v2/merchant/payment/status/:service_id/:payment_id` (`payment_id` = `click_paydoc_id`):
+платёж уже отменён (`payment_status` из `CLICK_REVERSED_STATUSES`, сейчас `-99`, не подтверждено) → `refunded`. Иначе
+`DELETE …/payment/reversal/…`: `error_code: 0` → `refunded` / `provider`; код из `CLICK_TERMS_REJECTION_CODES` (пока
+пуст: коды Click неизвестны) → `refund_manual` / `provider_rejected`; сеть, таймаут, HTTP-ошибка, неизвестный код →
+временная ошибка, ответ целиком в лог (без заголовка `Auth`), повтор. Повторов 4 (через 2, 5, 10 и 13 минут, ~30 минут),
+после последнего `refund_manual` / `retries_exhausted`. Код: `payment/domain/click-refund.ts`,
+`payment/services/refund.processor.ts`.
+
+**Payme** (`CancelTransaction`, `payment/stores/prisma-payme.store.ts`). API возврата у мерчанта нет: заведение
+отменяет платёж в кабинете Payme Business, Payme вызывает наш `CancelTransaction`:
+
+| Транзакция | Заказ | Ответ |
+|---|---|---|
+| `state 1` | любой | `-1`, заказ из `awaiting_payment` в `payment_failed` |
+| `state 2` | отменён в Xmenu (или иной конечный, кроме `completed`) | `-2`, оплата `refunded` / `provider` |
+| `state 2` | ещё не выдан (`pending_acceptance` … `problem_at_door`) | `-2`, заказ отменяется (исполнитель `payment`, причина `payment_refunded`), оплата `refunded` / `provider`, в чат филиала тревога «Payme вернул деньги, заказ отменён» |
+| `state 2` | `completed` | `-31007` |
+
+Второй `CreateTransaction` по заказу с открытой транзакцией → `-31008` (страница песочницы Payme). Повтор оплаты
+(`POST /orders/{id}/payment/retry`) закрывает открытую транзакцию прошлой попытки у себя: `state -1`, `reason 4`;
+`CheckTransaction` отдаёт это состояние.
+
+**Нужен возврат** (право `orders`):
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| GET | `/order/refunds?status=refund_manual` | `{ count, items: [{ id, number, status, total, currency, paymentMethod, refundManualReason, branchId, cancelledAt, createdAt }] }`, старые первыми, без данных гостя; другой `status` → `400` |
+| POST | `/order/{id}/refund/manual` `{ note? }` | step-up (`X-Step-Up-Token`, действие `refund_marked_manual`); `refund_manual` → `refunded` / `manual`, запись в журнале (`note: refund_manual_done[: заметка]`), событие `order.changed`, гостю Mini App «деньги возвращены»; ответ — заказ персоналу. Оплата не в `refund_manual` → `409 refund_not_manual` (`details.paymentStatus`); чужой заказ → `404` |
+
+**Уведомления** о `refund_manual` (без данных гостя: номер заказа и сумма): в чат филиала заказа (платформенный бот,
+что делать простыми словами) и web push (`event: refund_manual`, «№N: нужен возврат S»); повтор раз в сутки, пока
+оплата в `refund_manual` (одно отложенное задание `reminder` в очереди `order-refunds`, оно перечитывает статус и
+ставит следующее); копия в ops-чат платформы при `retries_exhausted`. Гостю о возврате: бот заведения (Mini App) и
+таймлайн заказа (сайт).
+
+**Адрес возврата после оплаты** (`return_url` Click, `c=` Payme) по каналу заказа: сайт → `https://<основной домен
+заведения или {slug}.{PLATFORM_DOMAIN}>/order/{id}`; Mini App (и сайт без `PLATFORM_DOMAIN`) →
+`MINIAPP_RETURN_URL` / `MINIAPP_URL`.
+
 ## Web push сотрудникам (владелец и оператор)
 
 Уведомления о заказах в браузер или PWA дашборда, когда окно закрыто. Telegram-чат филиала остаётся запасным каналом.
@@ -779,6 +870,7 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 | заказ вошёл в `pending_acceptance` (`new_order`) | «Новый заказ №1042» | «Доставка · 5 позиций · 125 000 сум» или «Самовывоз · …» |
 | курьер отметил проблему у двери (`at_door`) | «№1042: курьер у двери, гость не отвечает»; при отказе «№1042: гость отказался от заказа» | что сделать |
 | курьер нажал «Не могу доставить» (`cannot_deliver`) | «№1042: курьер не может доставить» | «Заказ снова готов, назначьте другого курьера» |
+| оплата заказа перешла в `refund_manual` (`refund_manual`), затем раз в сутки, пока не отмечено | «№1042: нужен возврат 125 000 сум» | «Деньги не вернулись автоматически. Откройте заказ в разделе «Нужен возврат»» |
 
 Отключение курьера владельцем (заказ возвращается в `ready` от системы) push не шлёт, только сообщение в чат филиала.
 
@@ -959,9 +1051,9 @@ data: {"reason":"token_expired"}
   `not_published` (не опубликовано или пауза), `not_configured` (ни у одного филиала с доставкой нет правил стоимости).
   Доставляют ли на конкретный адрес, отвечает `GET /delivery/quote`.
 - `fulfillment.courierMode`: кто доставляет (`own` свои курьеры, `external` внешние службы, `both`), из
-  `PUT /order-settings`. `fulfillment.deliveryPaymentMethods`: способы оплаты доставки (`cash`, `card` — карта
-  курьеру, `online`): включённые заведением, без `cash` и `card` при `external`, без `online`, пока не подключён
-  ни один провайдер (какие именно, отвечает `GET /checkout-config`). `fulfillment.cashOnDelivery`: в списке есть
+  `PUT /order-settings`. `fulfillment.deliveryPaymentMethods`: способы оплаты доставки (`cash` — оплата при
+  получении, `online`): включённые заведением, без `cash` при `external`, без `online`, пока не подключён
+  ни один провайдер; `card` больше не отдаётся (какие именно, отвечает `GET /checkout-config`). `fulfillment.cashOnDelivery`: в списке есть
   `cash` (самовывоз за наличные доступен всегда).
 - `map.center` `[lat, lng]`: сохранённый вид карты; если его нет, середина ограничивающего прямоугольника зон
   доставки, иначе филиалов с координатами ((0, 0) пропускается). `null` только у заведения без зон и без филиалов с
@@ -1246,8 +1338,9 @@ QR-меню и сайта доставки (`REVALIDATE.md`).
 Настройки заказов `GET/PUT /order-settings` (строка тоже создаётся при регистрации; `PUT` меняет только переданные
 поля): `minOrderPickup` (минимум самовывоза), `deliveryPriceStep` (`100`, `500` или `1000`: шаг округления цены
 доставки вверх, по умолчанию `100`), `courierMode` (`own`, `external`, `both`; по умолчанию `own`; при `external`
-наличные и карта курьеру при доставке не принимаются), `deliveryPayment { cash, card, online }` (способы оплаты при
-доставке, все три сразу; по умолчанию только наличные), тайм-ауты и лимит активных заказов; для доставки `pickupReminderMinutes`,
+оплата при получении при доставке не принимается), `deliveryPayment { cash, online }` (способы оплаты при
+доставке, оба сразу; по умолчанию только `cash`; поле `card` устарело: принимается и игнорируется, в ответе его нет,
+`../../docs/PAYMENTS.md`, раздел 2), тайм-ауты и лимит активных заказов; для доставки `pickupReminderMinutes`,
 `onTheWayAlertMinutes`, `doorWaitMinutes`, ставка оплаты курьерам `courierPay` (раздел «Курьеры») и очередь кухни
 `trackPreparation` (`false` по умолчанию: доставка проходит «Принят → Готовится → Готов»; при подключённом iiko
 действует как `true`, в ответе сохранённое значение, действующее отдаёт `GET /order/board`). Цены, минимумы и
@@ -1492,9 +1585,10 @@ even-odd по всем её кольцам (так описываются дыр
   изменились, заказ отвечает `409 delivery_fee_changed` с новой ценой (`docs/ORDERS_API.md`).
 
 **Способ доставки и оплата**: `courierMode` и `deliveryPayment` в `PUT /order-settings`. Доставку можно оплатить
-только включёнными способами; при `external` наличные и карта курьеру не принимаются, онлайн только с подключённым
+только включёнными способами; при `external` оплата при получении не принимается, онлайн только с подключённым
 провайдером: `GET /tenant/config` (`fulfillment.deliveryPaymentMethods`), `GET /checkout-config`
-(`paymentMethods.delivery`) и `POST /orders` (`422 payment_method_unavailable`). Самовывоз: наличные всегда, онлайн
+(`paymentMethods.delivery`) и `POST /orders` (`422 payment_method_unavailable`; `card` больше не выбирается и всегда
+даёт этот ответ). Самовывоз: наличные всегда, онлайн
 с ключами, карты курьеру нет. Гость при наличных может указать `cashChangeFrom` (с какой суммы сдача, не меньше суммы к оплате).
 
 ## Чат филиала (владелец)
@@ -1589,7 +1683,7 @@ even-odd по всем её кольцам (так описываются дыр
 | `menu_product` | есть активное блюдо в активной категории |
 | `branch` | есть активный филиал, у которого одновременно: часы работы хотя бы в один день (`is24h` подходит, `isClosed` нет), точка на карте (не `0, 0`), самовывоз или доставка |
 | `delivery_pricing` | задана общая зона доставки заведения: хотя бы одна часть и цена по умолчанию (`PUT /organization/:id/delivery-area`); зоны филиалов не обязательны; `not_required`, если ни один активный филиал не принимает доставку. Уже опубликованное заведение без зоны не снимается и считает цену по правилам филиалов |
-| `delivery_payment` | у гостя есть хотя бы один способ оплаты доставки (`fulfillment.deliveryPaymentMethods` не пуст: наличные или карта курьеру не при `courierMode: external`, онлайн с включённым провайдером); `not_required`, если ни один активный филиал не принимает доставку |
+| `delivery_payment` | у гостя есть хотя бы один способ оплаты доставки (`fulfillment.deliveryPaymentMethods` не пуст: оплата при получении не при `courierMode: external`, онлайн с включённым провайдером); `not_required`, если ни один активный филиал не принимает доставку |
 | `telegram_bot` | бот заведения подключён и включён (`/telegram-bot`); `not_required` в режиме `site` |
 
 Логотип, цвета и контакты публикацию не блокируют; ключи Click/Payme нужны, только если онлайн единственный способ
@@ -1740,7 +1834,7 @@ menuImportedAt, menuImportError, stopListUpdatedAt, enabledAt }`.
 
 - **Шаги.** `organization`: выбрана организация и прочитан способ адреса. `branches`: хотя бы один филиал связан с
   группой терминалов (филиал без связи заказы в iiko отправлять не будет). `payments`: связан `cash` (самовывоз за
-  наличные есть всегда), `card` и `online`, если заведение включило их для доставки, и выбрана позиция «Доставка».
+  наличные есть всегда), `online`, если заведение включило его для доставки, и выбрана позиция «Доставка».
   `menu`: выбрано внешнее меню.
 - **Проверки** (`checks`): `key_access` (у ключа есть доступ к организации), `delivery_module` (модуль доставки:
   метод доставки iiko не отвечает `402`), `terminal_alive` на каждый связанный филиал (касса на связи). `status`:

@@ -234,7 +234,7 @@ describe('OrderService.create: delivery price, payment and change', () => {
   let settings: {
     minOrderPickup: number;
     courierMode: string;
-    deliveryPayment: { cash: boolean; card: boolean; online: boolean };
+    deliveryPayment: { cash: boolean; online: boolean };
   };
   let choice: {
     branch: { id: string; title: string; address: string };
@@ -355,7 +355,7 @@ describe('OrderService.create: delivery price, payment and change', () => {
     settings = {
       minOrderPickup: 0,
       courierMode: 'own',
-      deliveryPayment: { cash: true, card: false, online: true },
+      deliveryPayment: { cash: true, online: true },
     };
     choice = {
       branch: { id: 'near', title: 'Near', address: 'Street 1' },
@@ -626,7 +626,6 @@ describe('OrderService.create: delivery price, payment and change', () => {
     );
 
     it('external couriers only: a card to the courier is refused as well', async () => {
-      settings.deliveryPayment.card = true;
       settings.courierMode = 'external';
       expect(await run(order({ paymentMethod: 'card' }))).toMatchObject({
         code: 'payment_method_unavailable',
@@ -635,17 +634,10 @@ describe('OrderService.create: delivery price, payment and change', () => {
   });
 
   describe('payment methods the venue switched on for delivery (W13-05)', () => {
-    it('a card to the courier: refused while off, placed as paid at the door while on', async () => {
+    it('a card to the courier is no longer a method: always 422 payment_method_unavailable (docs/PAYMENTS.md, 2)', async () => {
       const off = await run(order({ paymentMethod: 'card' }));
       expect(off).toMatchObject({ code: 'payment_method_unavailable' });
       expect(created).toBeUndefined();
-
-      settings.deliveryPayment.card = true;
-      expect(await run(order({ paymentMethod: 'card' }))).toBeNull();
-      expect(created).toMatchObject({
-        payment_method: 'card',
-        payment_status: 'not_required',
-      });
     });
 
     it('cash switched off: refused for delivery, still taken for pickup', async () => {
@@ -673,7 +665,6 @@ describe('OrderService.create: delivery price, payment and change', () => {
     });
 
     it('a card is never taken for pickup', async () => {
-      settings.deliveryPayment.card = true;
       expect(
         await run({ ...dto('pickup'), paymentMethod: 'card' }),
       ).toMatchObject({ code: 'payment_method_unavailable' });
@@ -699,8 +690,7 @@ describe('OrderService.create: delivery price, payment and change', () => {
       ]);
     });
 
-    it.each(['click', 'card'])('only with cash, not %s', async (method) => {
-      settings.deliveryPayment.card = true;
+    it.each(['click'])('only with cash, not %s', async (method) => {
       const r = await run(
         order({ paymentMethod: method, cashChangeFrom: 200000 }),
       );

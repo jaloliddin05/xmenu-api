@@ -14,6 +14,9 @@ import {
 } from '../domain/payme-protocol';
 import { LiveOrderNotifier } from 'src/modules/live/live-order-notifier';
 import { lockOrder } from './order-lock';
+import { isFinalStatus } from 'src/modules/order/domain/order-state-machine';
+import type { OrderStatusName } from 'src/modules/order/domain/order-state-machine';
+import { refundedData } from '../domain/refund-state';
 
 const toTx = (p: order_payment): PaymeTx => ({
   id: p.provider_transaction_id ?? '',
@@ -89,8 +92,7 @@ export class PrismaPaymeStore implements PaymeStore {
           provider_state: { in: [1, 2] },
         },
       });
-      if (open)
-        throw new PaymeRpcError(PAYME_ERROR.ORDER_HAS_TRANSACTION, 'order_id');
+      if (open) throw new PaymeRpcError(PAYME_ERROR.CANT_PERFORM);
 
       const p = await tx.order_payment.create({
         data: {
@@ -182,8 +184,9 @@ export class PrismaPaymeStore implements PaymeStore {
       }
 
       if (p.provider_state === 2) {
-        // Payme pulni qaytardi. Tayyorlanmagan buyurtma bekor qilinadi; pul allaqachon qaytgani uchun
-        // OrderTransitionService qo'yadigan "refund" navbat vazifasi kerak emas.
+        // Payme returned the money (the venue cancelled the payment in its cabinet; docs/PAYMENTS.md, 4.3). An
+        // order not handed over yet is cancelled (payment_refunded) and the branch chat hears it; the money is
+        // back already, so no refund job and no "refund waits for a person".
         const payment = await tx.order_payment.update({
           where: { id: p.id },
           data: {
@@ -195,10 +198,7 @@ export class PrismaPaymeStore implements PaymeStore {
           },
         });
         let transition: TransitionResult | null = null;
-        if (
-          order.status === 'pending_acceptance' ||
-          order.status === 'accepted'
-        ) {
+        if (!isFinalStatus(order.status as OrderStatusName)) {
           const result = await this.transitions.transitionInTx(tx, {
             orderId: t.orderId,
             to: 'cancelled',
@@ -207,12 +207,17 @@ export class PrismaPaymeStore implements PaymeStore {
           });
           transition = {
             ...result,
-            effects: result.effects.filter((e) => e.type !== 'refund'),
+            effects: [
+              ...result.effects.filter(
+                (e) => e.type !== 'refund' && e.type !== 'refund_manual',
+              ),
+              { type: 'payment_refunded' },
+            ],
           };
         }
         await tx.customer_order.update({
           where: { id: t.orderId },
-          data: { payment_status: 'refunded' },
+          data: refundedData(at),
         });
         return { payment, transition, refunded: true };
       }
@@ -230,14 +235,16 @@ export class PrismaPaymeStore implements PaymeStore {
     return toTx(done.payment);
   }
 
+  /**
+   * A performed transaction can be cancelled until the order is handed over (docs/PAYMENTS.md, 4.3): a cancelled
+   * order, or one still on its way to the guest. A completed order answers -31007.
+   */
   async canRefund(t: PaymeTx): Promise<boolean> {
     const o = await this.prisma.customer_order.findUnique({
       where: { id: t.orderId },
       select: { status: true },
     });
-    return (
-      !!o && ['pending_acceptance', 'accepted', 'cancelled'].includes(o.status)
-    );
+    return !!o && o.status !== 'completed';
   }
 
   async statement(from: number, to: number) {

@@ -367,43 +367,44 @@ describe('courier buttons', () => {
     expect(s.order(o.id).status).toBe('accepted');
   });
 
-  it('payment at the door: only the buttons the venue takes now are accepted (W13-05)', async () => {
+  it('paid on receipt: banknotes or a card, the choice is how the order was settled (docs/PAYMENTS.md, 5)', async () => {
     const onTheWay = async (payment_method: string) => {
       const o = await assigned({ status: 'ready', payment_method });
       expect(await s.press(tg, act('pk', o.id))).toBe(t.done);
       return o;
     };
-    // the venue takes cash only: "paid by card" on a cash order is refused and the order stays on the way
-    s.orderSettings.deliveryPayment = {
-      cash: true,
-      card: false,
-      online: false,
-    };
+    // the guest pays the courier by card: there is no card switch any more, the button is always there
+    const byCard = await onTheWay('cash');
+    expect(await s.press(tg, act('dc', byCard.id))).toBe(t.done);
+    expect(s.order(byCard.id)).toMatchObject({
+      status: 'completed',
+      cash_collected: 'card',
+      settled_with: 'card',
+    });
     const cash = await onTheWay('cash');
-    expect(await s.press(tg, act('dc', cash.id))).toBe(t.notAvailable);
-    expect(s.order(cash.id).status).toBe('on_the_way');
     expect(await s.press(tg, act('dl', cash.id))).toBe(t.done);
     expect(s.order(cash.id)).toMatchObject({
       status: 'completed',
       cash_collected: 'cash',
+      settled_with: 'cash',
     });
 
-    // a card order keeps its own button even with card switched off later; the guest may pay cash instead
-    const card = await onTheWay('card');
-    expect(await s.press(tg, act('dc', card.id))).toBe(t.done);
-    expect(s.order(card.id)).toMatchObject({
-      status: 'completed',
-      cash_collected: 'card',
-    });
+    // an old card order keeps its button; the guest may pay cash instead
     const paidCash = await onTheWay('card');
     expect(await s.press(tg, act('dl', paidCash.id))).toBe(t.done);
-    expect(s.order(paidCash.id).cash_collected).toBe('cash');
+    expect(s.order(paidCash.id)).toMatchObject({
+      cash_collected: 'cash',
+      settled_with: 'cash',
+    });
 
-    // online: no card button
+    // online: no card button, nothing settled at the door
     const online = await onTheWay('click');
     expect(await s.press(tg, act('dc', online.id))).toBe(t.notAvailable);
     expect(await s.press(tg, act('dl', online.id))).toBe(t.done);
-    expect(s.order(online.id).cash_collected).toBeNull();
+    expect(s.order(online.id)).toMatchObject({
+      cash_collected: null,
+      settled_with: null,
+    });
   });
 
   it('"picked up all" takes the ready orders of that branch only', async () => {

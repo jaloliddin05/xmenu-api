@@ -42,11 +42,16 @@ function setup(orderStatus: string) {
       update: jest.fn(async () => ({})),
     },
   };
-  const prisma = { $transaction: jest.fn(async (fn: any) => fn(inner)) };
+  const prisma = {
+    $transaction: jest.fn(async (fn: any) => fn(inner)),
+    customer_order: {
+      findUnique: jest.fn(async () => ({ status: orderStatus })),
+    },
+  };
   const transitions = {
     transitionInTx: jest.fn(async () => ({
       order: { id: 'o1' },
-      effects: [],
+      effects: [{ type: 'status_changed' }, { type: 'refund_manual' }],
     })),
     dispatchEffects: jest.fn(),
   };
@@ -60,22 +65,68 @@ function setup(orderStatus: string) {
   return { store, transitions, live, inner };
 }
 
-describe('PrismaPaymeStore.cancelTx and live events', () => {
-  it('a refund of an order that is already being prepared changes only payment_status: the screens still hear it', async () => {
-    const s = setup('preparing');
+describe('PrismaPaymeStore: Payme cancels a performed transaction (docs/PAYMENTS.md, 4.3)', () => {
+  const refunded = expect.objectContaining({
+    payment_status: 'refunded',
+    refund_source: 'provider',
+    refunded_at: new Date(1000),
+  });
+
+  it.each([
+    'pending_acceptance',
+    'accepted',
+    'preparing',
+    'ready',
+    'on_the_way',
+    'problem_at_door',
+  ])(
+    'an order still on its way (%s) is cancelled with payment_refunded, the branch chat hears it, no refund job',
+    async (status) => {
+      const s = setup(status);
+      await s.store.cancelTx(tx as any, 5, 1000);
+      expect(s.transitions.transitionInTx).toHaveBeenCalledWith(
+        s.inner,
+        expect.objectContaining({
+          to: 'cancelled',
+          actor: 'payment',
+          reason: 'payment_refunded',
+        }),
+      );
+      const [, effects] = s.transitions.dispatchEffects.mock.calls[0];
+      expect(effects).toEqual([
+        { type: 'status_changed' },
+        { type: 'payment_refunded' },
+      ]);
+      expect(s.inner.customer_order.update).toHaveBeenCalledWith({
+        where: { id: 'o1' },
+        data: refunded,
+      });
+      expect(s.live.changed).toHaveBeenCalledWith('o1');
+    },
+  );
+
+  it('an order cancelled in Xmenu (refund waited for the cabinet): only the payment becomes refunded by the provider', async () => {
+    const s = setup('cancelled');
     await s.store.cancelTx(tx as any, 5, 1000);
     expect(s.transitions.transitionInTx).not.toHaveBeenCalled();
+    expect(s.transitions.dispatchEffects).not.toHaveBeenCalled();
     expect(s.inner.customer_order.update).toHaveBeenCalledWith({
       where: { id: 'o1' },
-      data: { payment_status: 'refunded' },
+      data: refunded,
     });
     expect(s.live.changed).toHaveBeenCalledWith('o1');
   });
 
-  it('a refund that also cancels the order publishes once more after the commit (payment_status was set after the transition)', async () => {
-    const s = setup('pending_acceptance');
-    await s.store.cancelTx(tx as any, 5, 1000);
-    expect(s.transitions.dispatchEffects).toHaveBeenCalledTimes(1);
-    expect(s.live.changed).toHaveBeenCalledWith('o1');
-  });
+  it.each([
+    ['completed', false],
+    ['cancelled', true],
+    ['preparing', true],
+    ['on_the_way', true],
+    ['returned_to_restaurant', true],
+  ])(
+    'canRefund for an order in %s: %p (completed answers -31007)',
+    async (status, ok) => {
+      await expect(setup(status).store.canRefund(tx as any)).resolves.toBe(ok);
+    },
+  );
 });

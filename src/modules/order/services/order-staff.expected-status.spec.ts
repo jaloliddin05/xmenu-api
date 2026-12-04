@@ -221,6 +221,57 @@ describe('pickup: ready straight from accepted', () => {
   });
 });
 
+describe('money of the operator actions (docs/PAYMENTS.md)', () => {
+  it('a cash pickup handed over without settledWith: 400, the order stays ready; with it: completed and settled', async () => {
+    const order = await s.venue.order({
+      status: 'ready',
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+    });
+    const refused = await conflictOf(
+      staff.perform(s.venue.org.id, order.id, { type: 'next' }, STAFF, 'ready'),
+    );
+    expect(refused).toMatchObject({ code: 'settled_with_required' });
+    expect(s.order(order.id).status).toBe('ready');
+
+    await staff.perform(
+      s.venue.org.id,
+      order.id,
+      { type: 'set', status: 'completed', settledWith: 'card' },
+      STAFF,
+      'ready',
+    );
+    expect(s.order(order.id)).toMatchObject({
+      status: 'completed',
+      settled_with: 'card',
+    });
+  });
+
+  it('a paid order cancelled after accepting needs a reason; refund: false keeps it paid', async () => {
+    const order = await s.venue.order({
+      status: 'accepted',
+      payment_method: 'click',
+      payment_status: 'paid',
+    });
+    const noReason = await conflictOf(
+      staff.perform(s.venue.org.id, order.id, { type: 'reject' }, STAFF),
+    );
+    expect(noReason).toMatchObject({ code: 'validation_error' });
+    expect(s.order(order.id).status).toBe('accepted');
+
+    await staff.perform(
+      s.venue.org.id,
+      order.id,
+      { type: 'reject', reason: 'guest_left', refund: false },
+      STAFF,
+    );
+    expect(s.order(order.id)).toMatchObject({
+      status: 'cancelled',
+      payment_status: 'paid',
+    });
+  });
+});
+
 describe('mergeStepEffects', () => {
   it('one step comes back as is', () => {
     const effects = [

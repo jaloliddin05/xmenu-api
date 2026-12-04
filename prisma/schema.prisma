@@ -331,6 +331,15 @@ model customer_order {
   payment_method     OrderPaymentMethod
   payment_status     OrderPaymentStatus
   payment_expires_at DateTime?
+  // Cash orders on completed: how the guest actually paid (docs/PAYMENTS.md, section 5); null for online orders
+  settled_with       SettledWith?
+  // Refunds (docs/PAYMENTS.md, section 3): why a person must return the money, who returned it and when
+  refund_manual_reason RefundManualReason?
+  refund_source        RefundSource?
+  refunded_at          DateTime?
+  // Manual refunds: the staff member who marked it and their note (no guest data)
+  refunded_by_staff_id String?
+  refund_note          String? @db.VarChar(200)
 
   currency        String
   subtotal        Int
@@ -402,6 +411,7 @@ model customer_order {
   @@index([courier_id, status])
   @@index([courier_shift_id, status])
   @@index([organization_id, external_handed_at])
+  @@index([organization_id, payment_status])
 }
 
 model customer_order_item {
@@ -495,7 +505,34 @@ enum OrderPaymentStatus {
   failed
   cancelled
   refund_pending
+  // The money did not come back by itself: a person returns it (refund_manual_reason says why)
+  refund_manual
   refunded
+}
+
+// Why a refund waits for a person (docs/PAYMENTS.md, "Статусы оплаты")
+enum RefundManualReason {
+  // Payme has no refund API: the venue cancels the payment in its Payme Business cabinet
+  payme_cabinet
+  // Click refused the reversal on its terms (last month's payment, UZCARD, not an online card)
+  provider_rejected
+  // Network errors and 5xx of the provider outlived the retries
+  retries_exhausted
+  // Nothing to call: no keys of the provider or no payment id
+  provider_unknown
+}
+
+// Who returned the money of a refunded order
+enum RefundSource {
+  provider
+  manual
+}
+
+// How a guest paid a cash order on handing over: banknotes, a card, or not reported (POS)
+enum SettledWith {
+  cash
+  card
+  unknown
 }
 
 // Kim amalga oshirdi (status tarixi) / kim bekor qildi.
@@ -548,7 +585,6 @@ model organization_order_settings {
   // Payment methods offered at delivery (docs/DELIVERY.md): cash, a card to the courier, online. Cash and card
   // need own couriers; online needs a connected provider (order/domain/delivery-payment.ts)
   delivery_pay_cash    Boolean
-  delivery_pay_card    Boolean
   delivery_pay_online  Boolean
 
   // Restoran buyurtmani qabul qilmasa — shu vaqtdan keyin avtomatik bekor (soniya)

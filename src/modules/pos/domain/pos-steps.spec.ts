@@ -35,19 +35,14 @@ describe('POS connection steps', () => {
     );
   });
 
-  it('cash is always required (pickup); card and online when the venue offers them', () => {
-    expect(
-      requiredPaymentMethods({
-        delivery_pay_card: false,
-        delivery_pay_online: false,
-      }),
-    ).toEqual(['cash']);
-    expect(
-      requiredPaymentMethods({
-        delivery_pay_card: true,
-        delivery_pay_online: true,
-      }),
-    ).toEqual(['cash', 'card', 'online']);
+  it('cash is always required (pickup); online when the venue offers it; card is no longer a method', () => {
+    expect(requiredPaymentMethods({ delivery_pay_online: false })).toEqual([
+      'cash',
+    ]);
+    expect(requiredPaymentMethods({ delivery_pay_online: true })).toEqual([
+      'cash',
+      'online',
+    ]);
   });
 
   it('lists unfinished steps and checks that are not green', () => {

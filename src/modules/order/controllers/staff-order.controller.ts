@@ -16,7 +16,11 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
-import { StaffOrderListDto, StaffOrderViewDto } from '../dto/order-view.dto';
+import {
+  RefundListDto,
+  StaffOrderListDto,
+  StaffOrderViewDto,
+} from '../dto/order-view.dto';
 import {
   requireStaffOrganizationId,
   type StaffRequest,
@@ -26,6 +30,7 @@ import { POS_ORDER_STATES } from '../services/order-view';
 import {
   ExpectedStatusDto,
   KitchenStepDto,
+  ManualRefundDto,
   RejectOrderDto,
   SetOrderStatusDto,
 } from '../dto/staff-order.dto';
@@ -34,6 +39,8 @@ import { OrderBoardService } from '../services/order-board.service';
 import { OrderStaffService } from '../services/order-staff.service';
 import { StaffAccess } from 'src/modules/auth/access/staff-access.decorator';
 import { fieldError } from 'src/infra/validators/validation-errors';
+import { StepUp } from 'src/modules/auth/step-up/step-up.decorator';
+import { OrderRefundService } from '../services/order-refund.service';
 
 /** Restoran paneli: kelgan buyurtmalar va ularni boshqarish. Tenant — tokendagi organization. */
 @ApiTags('Orders (staff)')
@@ -42,6 +49,7 @@ export class StaffOrderController {
   constructor(
     private readonly staff: OrderStaffService,
     private readonly boards: OrderBoardService,
+    private readonly refunds: OrderRefundService,
   ) {}
 
   @StaffAccess('orders')
@@ -132,6 +140,21 @@ export class StaffOrderController {
     return this.boards.board(requireStaffOrganizationId(req), branchId);
   }
 
+  // Declared before :id as well
+  @StaffAccess('orders')
+  @Get('refunds')
+  @ApiOperation({
+    summary:
+      'Refunds that wait for a person ("Нужен возврат", docs/PAYMENTS.md 4.5): orders in paymentStatus refund_manual, the oldest first, no guest data',
+  })
+  @ApiOkResponse({ type: RefundListDto })
+  @ApiQuery({ name: 'status', required: true, enum: ['refund_manual'] })
+  listRefunds(@Req() req: StaffRequest, @Query('status') status?: string) {
+    if (status !== 'refund_manual')
+      throw fieldError('status', 'is_in', 'status must be refund_manual');
+    return this.refunds.list(requireStaffOrganizationId(req));
+  }
+
   @StaffAccess('orders')
   @Get(':id')
   @ApiOperation({ summary: 'Buyurtma tafsiloti (mijoz, status tarixi bilan)' })
@@ -172,7 +195,7 @@ export class StaffOrderController {
     return this.staff.act(
       requireStaffOrganizationId(req),
       id,
-      { type: 'reject', reason: dto.reason },
+      { type: 'reject', reason: dto.reason, refund: dto.refund },
       req.user.id,
       dto.expectedStatus,
     );
@@ -194,11 +217,30 @@ export class StaffOrderController {
     return this.staff.act(
       requireStaffOrganizationId(req),
       id,
-      { type: 'next' },
+      { type: 'next', settledWith: dto.settledWith },
       req.user.id,
       dto.expectedStatus,
       dto.override,
     );
+  }
+
+  @StaffAccess('orders')
+  @StepUp('refund_marked_manual')
+  @Post(':id/refund/manual')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'The money was returned by hand (docs/PAYMENTS.md, 4.5): paymentStatus refund_manual → refunded, refund.source manual; otherwise 409 refund_not_manual',
+  })
+  @ApiOkResponse({ type: StaffOrderViewDto })
+  async markRefundedManually(
+    @Req() req: StaffRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ManualRefundDto,
+  ) {
+    const organizationId = requireStaffOrganizationId(req);
+    await this.refunds.markManual(organizationId, id, req.user.id, dto.note);
+    return this.staff.get(organizationId, id);
   }
 
   @StaffAccess('orders')
@@ -217,7 +259,7 @@ export class StaffOrderController {
     return this.staff.act(
       requireStaffOrganizationId(req),
       id,
-      { type: 'set', status: dto.status },
+      { type: 'set', status: dto.status, settledWith: dto.settledWith },
       req.user.id,
       dto.expectedStatus,
       dto.override,

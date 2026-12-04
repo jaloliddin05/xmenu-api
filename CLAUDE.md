@@ -31,7 +31,8 @@ Env: см. `.env.example` (полный; тест сверяет его со с�
 `ORDER_ACTIVE_LIMIT_PER_CUSTOMER` + `ORDER_HOURLY_LIMIT_PER_CUSTOMER` (лимиты заказов гостя), `PAYMENT_FAILED_TTL_HOURS` (через сколько часов брошенный `payment_failed` отменяется, 24), `ORDER_PII_RETENTION_DAYS` + `APPLICATION_RETENTION_DAYS` (сроки хранения ПДн, по 365), `SMS_DAILY_LIMIT_PLATFORM` +
 `SMS_DAILY_LIMIT_TENANT` (суточные потолки SMS, в production обязательны), `DEVSMS_API_KEY` + `DEVSMS_BASE_URL` +
 `DEVSMS_WEBHOOK_SECRET` + `SMS_BALANCE_ALERT_THRESHOLD` (провайдер devsms, раздел «SMS»), `SWAGGER_ENABLED`,
-`MINIAPP_URL`, `UPLOAD_MAX_BYTES`, `PLATFORM_ADMIN_USER_IDS`, `TRANSLATION_*`, `OPENAI_API_KEY` (необязателен: без него
+`MINIAPP_URL`, `CLICK_MERCHANT_API_BASE_URL` (база Merchant API Click для возвратов, `payment/domain/click-api-url.ts`; фейк в
+тестах, в production только `https://api.click.uz`), `UPLOAD_MAX_BYTES`, `PLATFORM_ADMIN_USER_IDS`, `TRANSLATION_*`, `OPENAI_API_KEY` (необязателен: без него
 `/translation` → `503 platform_misconfigured`, `feature: translation`), `NEXT_PUBLIC_URL` + `REVALIDATE_SECRET` (QR),
 `CLIENT_REVALIDATE_URL` + `CLIENT_REVALIDATE_SECRET` (сайт доставки), `DELIVERY_URL_TEMPLATE` (адрес Mini App для кнопки бота),
 `PLATFORM_DOMAIN` (`xmenu.uz`; в dev `localhost`), `DOMAIN_VERIFY_SKIP` (только dev), `DOMAIN_VERIFY_DNS_SERVERS` (DNS проверки доменов, фейк в e2e), `STAFF_REFRESH_TTL_DAYS`,
@@ -193,11 +194,14 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   расхождении `409 delivery_fee_changed`.
 - Филиал доставки: открытые, с `accepts_delivery`, покрывающие адрес по своим правилам (или любой доставляющий по
   цене по умолчанию в пробеле зоны); ближайший по прямой. `branchId` в заказе доставки не учитывается.
-- Способы оплаты при доставке: `delivery_pay_cash|card|online` в `organization_order_settings` (`deliveryPayment`,
-  по умолчанию только наличные); действующий список считает `deliveryPaymentMethods` (`order/domain/delivery-payment.ts`):
-  при `courier_mode = external` ни наличных, ни карты курьеру, онлайн только с подключённым провайдером. Им пользуются
-  `/tenant/config` (`deliveryPaymentMethods`, `cashOnDelivery`), `/checkout-config` и `POST /orders`; кнопки оплаты
-  курьера `doorPaymentChoices`. Способ заказа `card` = карта курьеру у двери (`paidAtDoor`: `cash`, `card`).
+- Способы оплаты при доставке: `delivery_pay_cash|online` в `organization_order_settings` (`deliveryPayment`,
+  по умолчанию только `cash` = «Оплата при получении»); действующий список считает `deliveryPaymentMethods`
+  (`order/domain/delivery-payment.ts`): при `courier_mode = external` без `cash`, онлайн только с подключённым
+  провайдером. Им пользуются `/tenant/config` (`deliveryPaymentMethods`, `cashOnDelivery`), `/checkout-config` и `POST
+  /orders`. Способ `card` (карта курьеру) больше не выбирается (`../docs/PAYMENTS.md`, раздел 2): `422
+  payment_method_unavailable`, поле `deliveryPayment.card` в `PUT /order-settings` принимается и игнорируется; старые
+  заказы с `card` остаются (`paidAtDoor`: `cash`, `card`). Кнопки курьера `doorPaymentChoices`: у такого заказа всегда
+  наличные и карта.
   Доставка не остаётся без способа: `PUT /order-settings` (`deliveryPaymentProblems`, код поля
   `delivery_payment_none_available`) и отключение провайдера (`PaymentConfigService`, `providerDisableLeavesNoMethod`,
   `409 delivery_payment_last_method`) проверяют итог под блокировкой строки `organization`
@@ -207,8 +211,21 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
 ## Заказы
 `OrderTransitionService` единственный путь смены статуса (автомат, optimistic locking по `version`, журнал).
 Оплату подтверждает только вебхук провайдера. Эскалация: 45 с повтор в Telegram, 120 с SMS, 300 с авто-отмена и
-возврат. Робозвонка в цепочке нет: задачи `esc-call`, оставшиеся в Redis, молча пропускаются. Click возвращает автоматически,
-Payme вручную через ops-чат.
+возврат. Робозвонка в цепочке нет: задачи `esc-call`, оставшиеся в Redis, молча пропускаются.
+- Оплата и возвраты (контракт `docs/API.md`, «Оплата онлайн и возвраты»; спецификация `../docs/PAYMENTS.md`). Отмена
+  оплаченного заказа решает судьбу денег в `OrderTransitionService` (`refundOnCancel`): Click → `refund_pending` и
+  задание `order-refunds` (`RefundProcessor`: status, затем reversal, классификация `payment/domain/click-refund.ts`,
+  4 повтора за ~30 минут, `REFUND_RETRY_DELAYS_MS`); Payme → сразу `refund_manual` (`payme_cabinet`); `refund: false`
+  после принятия оставляет `paid`. Payme `CancelTransaction` для `state 2` отменяет невыданный заказ (`payment_refunded`,
+  эффект `payment_refunded`), для `completed` отвечает `-31007`. `refund_manual` слышат чат филиала и web push
+  (`RefundAlertService`, эффект `refund_manual`), повтор раз в сутки отложенным заданием `reminder` той же очереди,
+  копия в ops-чат при `retries_exhausted`. Закрывает его `OrderRefundService` (`POST /order/:id/refund/manual`,
+  step-up). Коды ответов Click не подтверждены (`CLICK_TERMS_REJECTION_CODES` пуст, `CLICK_REVERSED_STATUSES`).
+- `settled_with` (чем гость заплатил при получении): `settledWith()` в `order-transition.service.ts` при `completed`
+  заказа с `cash`/`card`: оператор обязан передать (`400 settled_with_required`, кнопки чата `o:hc:`/`o:hk:`), курьер
+  = `cash_collected`, касса = `unknown`.
+- Ссылка на оплату (`PaymentLinkService`): `return_url` по `channel` заказа: сайт → `siteReturnUrl` (основной домен или
+  `{slug}.PLATFORM_DOMAIN`), Mini App → `MINIAPP_RETURN_URL`/`MINIAPP_URL`.
 - Автомат различает тип заказа (`only` в правилах `order-state-machine.ts`): у доставки `preparing` только при очереди
   кухни (`kitchenCheck`, ниже), «В пути» и
   «Доставлен» ставит исполнитель `courier` (`transitionInTx` проверяет, что это назначенный заказу курьер,
@@ -266,7 +283,7 @@ Payme вручную через ops-чат.
 - Экраны не опрашивают API: всё, что меняет данные, публикует событие **после коммита**. Заказ: `dispatchEffects`
   (`order.created`/`order.changed`); мимо него — явно (`CourierAssignmentService`, `PosOrderProcessor` через
   `LiveOrderNotifier`, `DeliveryTimerProcessor` `order.attention`, `CourierShiftService`, `BranchChatBindingService`,
-  `TelegramVerificationService`, `RevalidateProcessor` `content.changed`, привязка курьера по приглашению в `CourierBotService` `courier.changed`, `RestaurantNotifierService.migrateChat` `org.changed ['branches']`, `RefundProcessor` и `PrismaPaymeStore.cancelTx` через `LiveOrderNotifier`, стоп-лист и алерты iiko `org.changed ['pos']` в `PosSyncQueue` и `PosAlertService`). Новый путь записи вне этих мест публикует сам.
+  `TelegramVerificationService`, `RevalidateProcessor` `content.changed`, привязка курьера по приглашению в `CourierBotService` `courier.changed`, `RestaurantNotifierService.migrateChat` `org.changed ['branches']`, `RefundProcessor`, `OrderRefundService` и `PrismaPaymeStore.cancelTx` через `LiveOrderNotifier`, стоп-лист и алерты iiko `org.changed ['pos']` в `PosSyncQueue` и `PosAlertService`). Новый путь записи вне этих мест публикует сам.
 - Мутации сотрудников публикует `LiveMutationInterceptor` (глобальный, `main.ts`): ресурс по первому сегменту пути
   (`live/live-resources.ts`); новый мутирующий маршрут без строки там роняет `live-mutation.interceptor.spec.ts`.
   Публичные ресурсы (`PUBLIC_RESOURCES`) ставят и сброс ISR.
@@ -519,7 +536,7 @@ App (`instant`) нового номера кладёт Telegram-id в `registrat
   `product/services/menu-ownership.ts`; чужой id в пути или в теле → 404. Новые эндпоинты админки делай так же.
 
 - Критичные действия владельца только со step-up: `@StepUp(action)` (`auth/step-up/step-up.decorator.ts`) на платёжных
-  ключах, боте заведения, ключе и отключении iiko, удалении заведения и аккаунта. `POST /auth/step-up { password }` →
+  ключах, боте заведения, ключе и отключении iiko, удалении заведения и аккаунта, отметке «деньги возвращены вручную». `POST /auth/step-up { password }` →
   токен на 5 минут (HS256, `STAFF_STEP_UP_SECRET`, `aud` `xmenu:step-up`, привязан к `sub` и `sid` входа; 5 неверных
   паролей за 15 минут на пользователя, блокировку входа не трогает), заголовок `X-Step-Up-Token`. `StepUpGuard`
   (глобальный, после `StaffAccessGuard`, в `main.ts` и `createHttpApp`) без токена → `403 step_up_required`.
@@ -557,9 +574,6 @@ App (`instant`) нового номера кладёт Telegram-id в `registrat
 - Адаптеры внешних служб (Noor, Yandex, Millennium) по мере доступа к API.
 - Уведомления о заказах персоналу через бота ресторана (пока идут через платформенного бота из env).
 - История старых slug с редиректом.
-- Возврат после оплаты на сайт заведения: `MINIAPP_RETURN_URL`/`MINIAPP_URL` один на платформу
-  (`payment/domain/payment-url.ts`), а не `https://{slug}.xmenu.uz`. Бэкенд адресов `{slug}.xmenu.uz` нигде не строит:
-  slug только валидируется как поддомен (`organization/domain/slug.ts`).
 - Роли сотрудников для отдельного приложения (курьеры, официанты, менеджеры). Таблица `employee` есть, не используется
   (операторы админки живут в `organization_member`, раздел «Сотрудники и права»).
 - Касса iiko: проверка на живом iiko (`../docs/IIKO.md`, «Перед пилотом»). Другие кассы позже.

@@ -1,7 +1,11 @@
 import { fmtSum } from 'src/modules/order/notifications/order-messages';
 
 /** Events that send a web push to the venue staff (docs/API.md, "Web push сотрудникам"). */
-export type StaffPushEvent = 'new_order' | 'at_door' | 'cannot_deliver';
+export type StaffPushEvent =
+  | 'new_order'
+  | 'at_door'
+  | 'cannot_deliver'
+  | 'refund_manual';
 
 /** What a push text may use: no guest data (phone, address, name, items) ever goes to the push services. */
 export interface StaffPushOrder {
@@ -50,6 +54,11 @@ export function staffPushText(
       return {
         title: `№${order.number}: курьер не может доставить`,
         body: 'Заказ снова готов, назначьте другого курьера',
+      };
+    case 'refund_manual':
+      return {
+        title: `№${order.number}: нужен возврат ${fmtSum(order.total)}`,
+        body: 'Деньги не вернулись автоматически. Откройте заказ в разделе «Нужен возврат»',
       };
   }
 }

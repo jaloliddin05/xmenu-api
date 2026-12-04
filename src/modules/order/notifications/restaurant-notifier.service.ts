@@ -8,6 +8,9 @@ import {
   buildDeliveryAlertText,
   buildDeliveryTimerText,
   buildPosAlertText,
+  buildPaymentRefundedText,
+  buildRefundManualText,
+  type RefundManualReasonName,
   buildRestaurantKeyboard,
   buildRestaurantText,
   POS_MENU_IMPORT_TEXT,
@@ -64,6 +67,7 @@ export class RestaurantNotifierService {
     id: string;
     status: OrderStatus;
     fulfillment: 'delivery' | 'pickup';
+    payment_method: string;
     organization_id: string;
     pos_order: { state: string } | null;
   }) {
@@ -246,6 +250,25 @@ export class RestaurantNotifierService {
   alertPos(orderId: string, alert: PosAlert): Promise<void> {
     return this.alertDelivery(orderId, (number) =>
       buildPosAlertText(number, alert),
+    );
+  }
+
+  /** A refund waits for a person (docs/PAYMENTS.md, 4.5): a message to the branch chat, no guest data. */
+  alertRefundManual(
+    orderId: string,
+    total: number,
+    reason: RefundManualReasonName,
+    reminder: boolean,
+  ): Promise<void> {
+    return this.alertDelivery(orderId, (number) =>
+      buildRefundManualText(number, total, reason, reminder),
+    );
+  }
+
+  /** Payme returned the money of an active order, which is cancelled now (docs/PAYMENTS.md, 4.3). */
+  alertPaymentRefunded(orderId: string): Promise<void> {
+    return this.alertDelivery(orderId, (number) =>
+      buildPaymentRefundedText(number),
     );
   }
 

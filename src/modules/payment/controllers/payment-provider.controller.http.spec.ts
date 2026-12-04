@@ -76,7 +76,6 @@ describe('Payment providers: the last payment method at delivery stays (W13F-04)
       organization_id: ORG,
       ...PLATFORM_ORDER_SETTINGS,
       delivery_pay_cash: false,
-      delivery_pay_card: false,
       delivery_pay_online: true,
     };
     providers = new Map([['click', true]]);

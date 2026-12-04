@@ -10,11 +10,12 @@ import { WEB_PUSH_SENDER, type PushSender } from './web-push.sender';
 /** A repeated effect of the same transition sends nothing for this long. */
 const DEDUPE_TTL_SECONDS = 24 * 3600;
 
-/** The status an order is in while its notification still makes sense. */
+/** The status an order is in while its notification still makes sense (refund_manual: the payment status). */
 const EVENT_STATUS: Record<StaffPushEvent, string> = {
   new_order: 'pending_acceptance',
   at_door: 'problem_at_door',
   cannot_deliver: 'ready',
+  refund_manual: 'refund_manual',
 };
 
 /**
@@ -35,12 +36,12 @@ export class StaffPushService {
 
   /**
    * `version`: the order version the transition produced; it tells a new episode (the courier at the door again
-   * after another trip) from a repeated effect of the same transition.
+   * after another trip) from a repeated effect of the same transition. A refund reminder adds its number to it.
    */
   async notify(
     orderId: string,
     event: StaffPushEvent,
-    version: number,
+    version: number | string,
   ): Promise<void> {
     if (!this.sender.publicKey) return; // push is off on this platform
     try {
@@ -51,6 +52,7 @@ export class StaffPushService {
           branch_id: true,
           number: true,
           status: true,
+          payment_status: true,
           fulfillment: true,
           total: true,
           door_problem: true,
@@ -58,7 +60,9 @@ export class StaffPushService {
         },
       });
       // Already moved on (accepted, picked up again): the notification would only mislead
-      if (!order || order.status !== EVENT_STATUS[event]) return;
+      const state =
+        event === 'refund_manual' ? order?.payment_status : order?.status;
+      if (!order || state !== EVENT_STATUS[event]) return;
       const episode = `${orderId}-${event}-${version}`;
       const fresh = await this.redis.set(
         `staffpush:${episode}`,

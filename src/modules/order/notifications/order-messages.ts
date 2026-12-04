@@ -126,6 +126,9 @@ export const CALLBACK = {
   accept: 'o:a:',
   reject: 'o:r:',
   next: 'o:n:',
+  /** Hand over an order paid on receipt: banknotes (o:hc:) or a card (o:hk:) (docs/PAYMENTS.md, section 5) */
+  handCash: 'o:hc:',
+  handCard: 'o:hk:',
 } as const;
 
 export const callbackData = (
@@ -159,7 +162,9 @@ export interface KeyboardContext {
 }
 
 export function buildRestaurantKeyboard(
-  order: Pick<OrderWithItems, 'id' | 'status' | 'fulfillment'>,
+  order: Pick<OrderWithItems, 'id' | 'status' | 'fulfillment'> & {
+    payment_method: string;
+  },
   ctx: KeyboardContext = { trackPreparation: false, posControlled: false },
 ): InlineKeyboard | null {
   const status = order.status as OrderStatusName;
@@ -185,6 +190,23 @@ export function buildRestaurantKeyboard(
     ctx.trackPreparation,
   );
   const label = next ? NEXT_LABEL[order.fulfillment][next] : undefined;
+  // Handing over an order paid on receipt says how the guest paid (settled_with)
+  if (next === 'completed' && paidAtDoor(order.payment_method)) {
+    return {
+      inline_keyboard: [
+        [
+          {
+            text: '🏁 Выдан · наличные',
+            callback_data: callbackData(CALLBACK.handCash, status, order.id),
+          },
+          {
+            text: '🏁 Выдан · картой',
+            callback_data: callbackData(CALLBACK.handCard, status, order.id),
+          },
+        ],
+      ],
+    };
+  }
   if (next && label && !(ctx.posControlled && isKitchenStep(status, next))) {
     return {
       inline_keyboard: [
@@ -351,6 +373,45 @@ export function buildPosAlertText(number: number, alert: PosAlert): string {
       return `⚠️ <b>Заказ №${number} отменён в Xmenu, но уже передан в iiko.</b>\nОтмените его в iiko вручную.`;
   }
 }
+
+export type RefundManualReasonName =
+  | 'payme_cabinet'
+  | 'provider_rejected'
+  | 'retries_exhausted'
+  | 'provider_unknown';
+
+/** What the venue does about a refund that waits for a person (docs/PAYMENTS.md, 4.5) */
+const REFUND_TODO: Record<RefundManualReasonName, string> = {
+  payme_cabinet:
+    'Payme не возвращает деньги автоматически. Отмените платёж в кабинете Payme Business: найдите чек по сумме и времени и нажмите «Отмена».',
+  provider_rejected:
+    'Click отказал в автоматическом возврате (платёж прошлого месяца, отказ банка карты или не онлайн-карта). Верните деньги гостю сами.',
+  retries_exhausted:
+    'Click не ответил на запрос возврата, повторы закончились. Проверьте платёж в кабинете Click и верните деньги гостю.',
+  provider_unknown:
+    'Xmenu не может вернуть этот платёж автоматически. Верните деньги гостю сами.',
+};
+
+/**
+ * A refund waits for a person: the order number, the sum and what to do; no guest data. `reminder` = the daily
+ * repeat while it is still not marked.
+ */
+export function buildRefundManualText(
+  number: number,
+  total: number,
+  reason: RefundManualReasonName,
+  reminder = false,
+): string {
+  return [
+    `${reminder ? '⏰ Напоминание: нужен' : '💸 Нужен'} <b>возврат по заказу №${number}</b> · ${fmtSum(total)}`,
+    REFUND_TODO[reason],
+    'После возврата нажмите «Деньги возвращены вручную» в карточке заказа в дашборде.',
+  ].join('\n');
+}
+
+/** Payme returned the money of an order that was not handed over yet: the order is cancelled (PAYMENTS.md, 4.3) */
+export const buildPaymentRefundedText = (number: number): string =>
+  `❌ <b>Заказ №${number} отменён: Payme вернул деньги гостю.</b>\nНе выдавайте заказ.`;
 
 /** The menu could not be imported from iiko: every branch chat is told once per failure episode. */
 export const POS_MENU_IMPORT_TEXT =

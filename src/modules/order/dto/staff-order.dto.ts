@@ -8,6 +8,8 @@ import {
 } from 'class-validator';
 import { ORDER_STATUSES } from '../domain/order-state-machine';
 
+const SETTLED_WITH = ['cash', 'card'] as const;
+
 /**
  * The status the operator saw (a board card, a button): the order moves only while it is still in it, otherwise
  * 409 order_status_conflict with details.status. Without it the action works as before (repeat = 200).
@@ -32,14 +34,49 @@ export class KitchenStepDto extends ExpectedStatusDto {
   @IsOptional()
   @IsBoolean()
   readonly override?: boolean;
+
+  @ApiPropertyOptional({
+    enum: SETTLED_WITH,
+    description:
+      'Handing over (completed) an order paid on receipt (paymentMethod cash or card): how the guest paid; required there, otherwise 400 settled_with_required (docs/PAYMENTS.md, section 5). Ignored for online orders',
+  })
+  @IsOptional()
+  @IsIn(SETTLED_WITH)
+  readonly settledWith?: (typeof SETTLED_WITH)[number];
 }
 
 export class RejectOrderDto extends ExpectedStatusDto {
-  @ApiPropertyOptional({ example: 'out_of_stock' })
+  @ApiPropertyOptional({
+    example: 'out_of_stock',
+    description:
+      'Required to cancel a paid order after accepting it (400 validation_error, field reason, code required)',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(200)
   readonly reason?: string;
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'A paid order cancelled after accepting: return the money to the guest (default). false keeps paymentStatus paid (the money is not returned through Xmenu). Before accepting a paid order is always refunded',
+  })
+  @IsOptional()
+  @IsBoolean()
+  readonly refund?: boolean;
+}
+
+/** POST /order/:id/refund/manual: the venue returned the money by hand (docs/PAYMENTS.md, 4.5) */
+export class ManualRefundDto {
+  @ApiPropertyOptional({
+    maxLength: 200,
+    description:
+      'A note for the history (how the money was returned); no guest data',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  readonly note?: string;
 }
 
 /**

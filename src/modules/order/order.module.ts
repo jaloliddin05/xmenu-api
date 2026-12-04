@@ -16,6 +16,7 @@ import { OrderCoreModule } from './order-core.module';
 import { RevalidateModule } from '../revalidate-queue/revalidate.module';
 import { OrderStaffService } from './services/order-staff.service';
 import { OrderBoardService } from './services/order-board.service';
+import { OrderRefundService } from './services/order-refund.service';
 import { OrderService } from './services/order.service';
 import { DeliveryModule } from '../delivery/delivery.module';
 
@@ -43,6 +44,7 @@ import { DeliveryModule } from '../delivery/delivery.module';
     OrderService,
     OrderStaffService,
     OrderBoardService,
+    OrderRefundService,
     BranchChatBindingService,
     RateLimitService,
   ],

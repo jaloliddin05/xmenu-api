@@ -50,7 +50,16 @@ export function toOrderView(
     phone: order.phone,
     comment: order.comment ?? '',
     paymentMethod: order.payment_method,
-    paymentStatus: order.payment_status,
+    // A refund that waits for a person is "returning" to the guest too (docs/PAYMENTS.md, 4.4); the staff view
+    // carries the real status
+    paymentStatus:
+      order.payment_status === 'refund_manual'
+        ? 'refund_pending'
+        : order.payment_status,
+    refundedAt:
+      order.payment_status === 'refunded'
+        ? (order.refunded_at?.toISOString() ?? null)
+        : null,
     payment: online
       ? {
           url:
