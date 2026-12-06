@@ -309,6 +309,8 @@ export class RefundProcessor implements OnModuleInit, OnModuleDestroy {
       await clickPaymentStatus(cfg, payment.provider_payment_id),
     );
     if (isReversed(status)) return { kind: 'refunded' };
+    if (status.kind === 'rejected')
+      return { kind: 'manual', reason: 'provider_rejected' };
     if (status.kind === 'transient')
       return { kind: 'transient', reason: `status: ${status.reason}` };
 

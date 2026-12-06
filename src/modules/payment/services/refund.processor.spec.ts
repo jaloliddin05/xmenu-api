@@ -159,6 +159,29 @@ describe('RefundProcessor: Click (docs/PAYMENTS.md, 4.2)', () => {
     expect(s.guest.notifyRefunded).not.toHaveBeenCalled();
   });
 
+  it.each([404, 410])(
+    'HTTP %s of the status call: the payment is not there, left to a person at once (provider_rejected)',
+    async (httpStatus) => {
+      status.mockResolvedValue({ httpStatus, body: {} });
+      const s = setup();
+      await s.run();
+      expect(reversal).not.toHaveBeenCalled();
+      expect(s.savedOrder().data).toEqual({
+        payment_status: 'refund_manual',
+        refund_manual_reason: 'provider_rejected',
+      });
+      expect(s.alerts.refundManual).toHaveBeenCalledWith('o1');
+    },
+  );
+
+  it('HTTP 404 of the reversal call: left to a person at once, no retry', async () => {
+    status.mockResolvedValue(ok({ payment_status: 2 }));
+    reversal.mockResolvedValue({ httpStatus: 404, body: {} });
+    const s = setup();
+    await s.run();
+    expect(s.savedOrder().data.refund_manual_reason).toBe('provider_rejected');
+  });
+
   it('a network error or an unknown code: the job throws to be retried, nothing saved', async () => {
     status.mockResolvedValue(ok());
     reversal.mockResolvedValue({

@@ -2,23 +2,33 @@
  * Click refunds (docs/PAYMENTS.md, 4.2): what a Merchant API answer means for the refund. Pure functions; the
  * HTTP calls live in services/click-api.ts.
  *
- * NOT CONFIRMED on a live Click: the documentation did not give the answer format nor the error codes of
- * reversal (audit/PAYMENTS-RECON.md, 2.1). Until the first live refund (audit/PAYMENTS-LIVE.md):
- *  - error_code 0 = done;
- *  - a code in CLICK_TERMS_REJECTION_CODES = refused on Click's terms, a retry will not help (empty for now);
- *  - any other code, an HTTP error, a timeout = temporary: retried, logged whole (PAYMENTS.md 4.2, item 6).
+ * What docs.click.uz (merchant-api/errors, merchant-api/requests) actually gives: only standard HTTP statuses
+ * (200, 201, 400, 401, 403, 404, 406, 410, 500, 502); NO table of error_code values of the Merchant API and no list
+ * of payment_status values. So:
+ *  - HTTP 2xx and error_code 0 = done;
+ *  - HTTP 404 (not found) and 410 (no longer available) = the payment is not there, a retry will not help: rejected;
+ *  - CLICK_TERMS_REJECTION_CODES (error_code of a refusal on Click's terms) stays empty: the docs name none;
+ *  - everything else (400, 401, 403, 406, 5xx, no answer, any other error_code) = temporary: retried, logged whole.
+ * Verify on the first live refund (audit/PAYMENTS-LIVE.md).
  */
 
-/** Codes Click gives when a reversal will never pass (last month's payment, UZCARD refused, not an online card) */
+/** error_code values Click gives when a reversal will never pass: none are documented (docs/PAYMENTS.md, 4.2 p. 9) */
 export const CLICK_TERMS_REJECTION_CODES: readonly number[] = [];
 
-/** payment_status values of GET payment/status that mean the payment was already reversed (not confirmed) */
+/** HTTP statuses that mean the payment is not there: "Not Found" and "Gone" of merchant-api/errors */
+export const CLICK_REJECTION_HTTP_STATUSES: readonly number[] = [404, 410];
+
+/**
+ * payment_status values of GET payment/status that mean the payment was already reversed. NOT in the docs: -99 is
+ * documented only as invoice_status "Удалён" (merchant-api/requests); kept for payments, unconfirmed. If it never
+ * matches, a repeated job calls reversal, which answers with an error (temporary, then the sweeper).
+ */
 export const CLICK_REVERSED_STATUSES: readonly number[] = [-99];
 
 /** What an answer of the Click Merchant API means */
 export type ClickAnswer =
   | { kind: 'ok'; paymentStatus?: number }
-  | { kind: 'rejected'; code: number }
+  | { kind: 'rejected'; code: number } // code: error_code, else the HTTP status
   | { kind: 'transient'; reason: string };
 
 /** An HTTP answer (any status) or a failure without one */
@@ -43,6 +53,8 @@ export function classifyClickAnswer(r: ClickHttpResult): ClickAnswer {
     return { kind: 'ok', paymentStatus: numberOf(body.payment_status) };
   if (code !== undefined && CLICK_TERMS_REJECTION_CODES.includes(code))
     return { kind: 'rejected', code };
+  if (CLICK_REJECTION_HTTP_STATUSES.includes(r.httpStatus))
+    return { kind: 'rejected', code: r.httpStatus };
   return {
     kind: 'transient',
     reason: `HTTP ${r.httpStatus}, error_code ${code ?? 'none'}`,

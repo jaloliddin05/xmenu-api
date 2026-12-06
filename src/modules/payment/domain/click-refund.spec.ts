@@ -1,4 +1,5 @@
 import {
+  CLICK_TERMS_REJECTION_CODES,
   classifyClickAnswer,
   clickReversalTooLate,
   isReversed,
@@ -21,11 +22,33 @@ describe('Click refund answers (docs/PAYMENTS.md, 4.2)', () => {
     for (const r of [
       { httpStatus: null, body: null, error: 'ECONNABORTED' },
       { httpStatus: 502, body: '<html>' },
+      { httpStatus: 400, body: { error_code: -1 } },
       { httpStatus: 401, body: { error_code: -1 } },
+      { httpStatus: 403, body: {} },
+      { httpStatus: 406, body: {} },
+      { httpStatus: 500, body: {} },
       { httpStatus: 200, body: { error_code: -5017, error_note: 'x' } },
       { httpStatus: 200, body: {} },
     ])
       expect(classifyClickAnswer(r).kind).toBe('transient');
+  });
+
+  it('HTTP 404 and 410 mean the payment is not there: refused at once, the code is the HTTP status', () => {
+    for (const httpStatus of [404, 410])
+      expect(classifyClickAnswer({ httpStatus, body: {} })).toEqual({
+        kind: 'rejected',
+        code: httpStatus,
+      });
+    expect(
+      classifyClickAnswer({ httpStatus: 404, body: { error_code: -5017 } }),
+    ).toEqual({ kind: 'rejected', code: 404 });
+  });
+
+  it('an error_code documented nowhere with HTTP 200 stays temporary', () => {
+    expect(CLICK_TERMS_REJECTION_CODES).toEqual([]);
+    expect(
+      classifyClickAnswer({ httpStatus: 200, body: { error_code: -1 } }).kind,
+    ).toBe('transient');
   });
 
   it('a reversed payment is told by its status only after a successful status answer', () => {

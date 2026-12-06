@@ -227,7 +227,7 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   `CancelTransaction` и `CheckTransaction`. О переходе в `refunded` любым путём гостю Mini App пишет `notifyRefunded`. `refund_manual` слышат чат филиала и web push
   (`RefundAlertService`, эффект `refund_manual`), повтор раз в сутки отложенным заданием `reminder` той же очереди,
   копия в ops-чат при `retries_exhausted`. Закрывает его `OrderRefundService` (`POST /order/:id/refund/manual`,
-  step-up). Коды ответов Click не подтверждены (`CLICK_TERMS_REJECTION_CODES` пуст, `CLICK_REVERSED_STATUSES`).
+  step-up). Документация Click даёт только HTTP-коды (`../docs/PAYMENTS.md`, 4.2 п. 9): 404 и 410 → `provider_rejected` сразу, остальное временное; `error_code` отказов и `payment_status` отмены (`CLICK_REVERSED_STATUSES`, `-99`) не подтверждены.
 - `settled_with` (чем гость заплатил при получении): `settledWith()` в `order-transition.service.ts` при `completed`
   заказа с `cash`/`card`: оператор обязан передать (`400 settled_with_required`, кнопки чата `o:hc:`/`o:hk:`), курьер
   = `cash_collected`, касса = `unknown`.
