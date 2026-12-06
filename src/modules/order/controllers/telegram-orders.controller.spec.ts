@@ -27,6 +27,19 @@ describe('parseCallback', () => {
     });
   });
 
+  it('parses the two "handed over" buttons of an order paid on receipt', () => {
+    expect(parseCallback(`o:hc:ready:${ID}`)).toEqual({
+      action: { type: 'next', settledWith: 'cash' },
+      orderId: ID,
+      expected: 'ready',
+    });
+    expect(parseCallback(`o:hk:ready:${ID}`)).toEqual({
+      action: { type: 'next', settledWith: 'card' },
+      orderId: ID,
+      expected: 'ready',
+    });
+  });
+
   it('parses the old form without a status (buttons drawn before) with no expected status', () => {
     expect(parseCallback(`o:n:${ID}`)).toEqual({
       action: { type: 'next' },

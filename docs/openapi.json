@@ -4863,6 +4863,51 @@
         "x-permission": "orders"
       }
     },
+    "/order/refunds": {
+      "get": {
+        "operationId": "StaffOrderController_listRefunds",
+        "parameters": [
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "refund_manual"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundListDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Refunds that wait for a person (\"Нужен возврат\", docs/PAYMENTS.md 4.5): orders in paymentStatus refund_manual, the oldest first, no guest data",
+        "tags": [
+          "Orders (staff)"
+        ],
+        "x-permission": "orders"
+      }
+    },
     "/order/{id}": {
       "get": {
         "operationId": "StaffOrderController_get",
@@ -5055,6 +5100,70 @@
           }
         },
         "summary": "Keyingi bosqichga o'tkazish (tayyorlanmoqda → yo'lda/tayyor → yakunlandi)",
+        "tags": [
+          "Orders (staff)"
+        ],
+        "x-permission": "orders"
+      }
+    },
+    "/order/{id}/refund/manual": {
+      "post": {
+        "operationId": "StaffOrderController_markRefundedManually",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Step-Up-Token",
+            "in": "header",
+            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualRefundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffOrderViewDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
+          },
+          "default": {
+            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The money was returned by hand (docs/PAYMENTS.md, 4.5): paymentStatus refund_manual → refunded, refund.source manual; otherwise 409 refund_not_manual",
         "tags": [
           "Orders (staff)"
         ],
@@ -5719,11 +5828,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Step-Up-Token",
+            "in": "header",
+            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
-          "204": {
-            "description": ""
+          "403": {
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
           },
           "default": {
             "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
@@ -5736,7 +5854,7 @@
             }
           }
         },
-        "summary": "Provayderni o'chirish (kalitlar saqlanadi)",
+        "summary": "Provayderni o'chirish (kalitlar saqlanadi); step-up (docs/PAYMENTS.md, 6)",
         "tags": [
           "Payment providers"
         ],
@@ -8804,6 +8922,8 @@
           "payment_not_retryable",
           "order_not_found",
           "order_status_conflict",
+          "settled_with_required",
+          "refund_not_manual",
           "order_courier_locked",
           "courier_phone_taken",
           "courier_inactive",
@@ -12506,6 +12626,61 @@
           "phone"
         ]
       },
+      "OrderRefundDto": {
+        "type": "object",
+        "properties": {
+          "manualReason": {
+            "type": "string",
+            "enum": [
+              "payme_cabinet",
+              "provider_rejected",
+              "retries_exhausted",
+              "provider_unknown"
+            ],
+            "nullable": true,
+            "description": "paymentStatus refund_manual: why the money did not come back by itself. payme_cabinet: cancel the payment in the Payme Business cabinet; provider_rejected: Click refused the reversal on its terms; retries_exhausted: Click did not answer; provider_unknown: nothing to call"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "provider",
+              "manual"
+            ],
+            "nullable": true,
+            "description": "paymentStatus refunded: provider (Click reversal, Payme CancelTransaction) or manual (marked by staff)"
+          },
+          "refundedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "refundedByStaffId": {
+            "type": "string",
+            "nullable": true,
+            "description": "manual: the staff member who marked it"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 200,
+            "description": "manual: the note of the staff member"
+          },
+          "providerConfirmedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Payme confirmed the refund (CancelTransaction): the moment it did. For a refund marked by hand first, the manual fields stay as they were (docs/PAYMENTS.md, 4.3)"
+          }
+        },
+        "required": [
+          "manualReason",
+          "source",
+          "refundedAt",
+          "refundedByStaffId",
+          "note",
+          "providerConfirmedAt"
+        ]
+      },
       "OrderExternalDto": {
         "type": "object",
         "properties": {
@@ -12705,8 +12880,16 @@
               "failed",
               "cancelled",
               "refund_pending",
+              "refund_manual",
               "refunded"
-            ]
+            ],
+            "description": "Guest: a refund that waits for a person (refund_manual) is shown as refund_pending (docs/PAYMENTS.md, 4.4). Staff: the real status, refund_manual included"
+          },
+          "refundedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "paymentStatus refunded: when the money came back"
           },
           "payment": {
             "nullable": true,
@@ -12833,6 +13016,19 @@
             "nullable": true,
             "description": "Delivered orders paid at the door (cash or card): banknotes (handed in at the shift end) or a card to the courier"
           },
+          "settledWith": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "card",
+              "unknown"
+            ],
+            "nullable": true,
+            "description": "Completed orders paid on receipt (paymentMethod cash or card): how the guest paid on handing over; unknown when the POS did not say. null for online orders and before completed (docs/PAYMENTS.md, section 5)"
+          },
+          "refund": {
+            "$ref": "#/components/schemas/OrderRefundDto"
+          },
           "external": {
             "nullable": true,
             "type": "object",
@@ -12872,6 +13068,7 @@
           "comment",
           "paymentMethod",
           "paymentStatus",
+          "refundedAt",
           "payment",
           "items",
           "currency",
@@ -12894,6 +13091,8 @@
           "pickedUpAt",
           "doorWaitEndsAt",
           "cashCollected",
+          "settledWith",
+          "refund",
           "external",
           "pos",
           "events"
@@ -12997,7 +13196,7 @@
               "click",
               "payme"
             ],
-            "description": "One of GET /checkout-config paymentMethods for the chosen mode; otherwise 422 payment_method_unavailable. card: a card to the courier, delivery only"
+            "description": "One of GET /checkout-config paymentMethods for the chosen mode; otherwise 422 payment_method_unavailable. card is no longer offered (docs/PAYMENTS.md): always 422 payment_method_unavailable"
           },
           "items": {
             "type": "array",
@@ -13114,8 +13313,16 @@
               "failed",
               "cancelled",
               "refund_pending",
+              "refund_manual",
               "refunded"
-            ]
+            ],
+            "description": "Guest: a refund that waits for a person (refund_manual) is shown as refund_pending (docs/PAYMENTS.md, 4.4). Staff: the real status, refund_manual included"
+          },
+          "refundedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "paymentStatus refunded: when the money came back"
           },
           "payment": {
             "nullable": true,
@@ -13211,6 +13418,7 @@
           "comment",
           "paymentMethod",
           "paymentStatus",
+          "refundedAt",
           "payment",
           "items",
           "currency",
@@ -13410,6 +13618,20 @@
               "payme"
             ]
           },
+          "paymentStatus": {
+            "type": "string",
+            "enum": [
+              "not_required",
+              "pending",
+              "paid",
+              "failed",
+              "cancelled",
+              "refund_pending",
+              "refund_manual",
+              "refunded"
+            ],
+            "description": "Payment status of the order (docs/PAYMENTS.md, section 3)"
+          },
           "cashChangeFrom": {
             "type": "number",
             "nullable": true,
@@ -13478,6 +13700,7 @@
           "total",
           "currency",
           "paymentMethod",
+          "paymentStatus",
           "cashChangeFrom",
           "courier",
           "posControlled",
@@ -13593,6 +13816,11 @@
             "type": "number",
             "example": 30,
             "description": "Same as today.completedCount"
+          },
+          "refundsWaitingCount": {
+            "type": "number",
+            "example": 0,
+            "description": "Orders of the venue (or the branch) whose refund waits for a person (paymentStatus refund_manual), any day: the \"Нужен возврат\" counter; the list is GET /order/refunds?status=refund_manual"
           }
         },
         "required": [
@@ -13601,7 +13829,89 @@
           "items",
           "thresholds",
           "today",
-          "completedTodayCount"
+          "completedTodayCount",
+          "refundsWaitingCount"
+        ]
+      },
+      "RefundListItemDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "description": "Order status (cancelled for most)"
+          },
+          "total": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string",
+            "example": "UZS"
+          },
+          "paymentMethod": {
+            "type": "string",
+            "enum": [
+              "click",
+              "payme"
+            ]
+          },
+          "refundManualReason": {
+            "type": "string",
+            "enum": [
+              "payme_cabinet",
+              "provider_rejected",
+              "retries_exhausted",
+              "provider_unknown"
+            ]
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "cancelledAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "status",
+          "total",
+          "currency",
+          "paymentMethod",
+          "refundManualReason",
+          "branchId",
+          "cancelledAt",
+          "createdAt"
+        ]
+      },
+      "RefundListDto": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "number",
+            "description": "How many refunds wait (the counter in the board header)"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefundListItemDto"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "items"
         ]
       },
       "ExpectedStatusDto": {
@@ -13650,7 +13960,13 @@
           },
           "reason": {
             "type": "string",
-            "example": "out_of_stock"
+            "example": "out_of_stock",
+            "description": "Required to cancel a paid order after accepting it (400 validation_error, field reason, code required)"
+          },
+          "refund": {
+            "type": "boolean",
+            "default": true,
+            "description": "A paid order cancelled after accepting: return the money to the guest (default). false keeps paymentStatus paid (the money is not returned through Xmenu). Before accepting a paid order is always refunded"
           }
         }
       },
@@ -13678,6 +13994,24 @@
           "override": {
             "type": "boolean",
             "description": "Mark a kitchen step (preparing, ready) of an order iiko leads anyway; without it 409 pos_status_managed. Written to the history"
+          },
+          "settledWith": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "card"
+            ],
+            "description": "Handing over (completed) an order paid on receipt (paymentMethod cash or card): how the guest paid; required there, otherwise 400 settled_with_required (docs/PAYMENTS.md, section 5). Ignored for online orders"
+          }
+        }
+      },
+      "ManualRefundDto": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "A note for the history (how the money was returned); no guest data"
           }
         }
       },
@@ -13706,6 +14040,14 @@
             "type": "boolean",
             "description": "Mark a kitchen step (preparing, ready) of an order iiko leads anyway; without it 409 pos_status_managed. Written to the history"
           },
+          "settledWith": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "card"
+            ],
+            "description": "Handing over (completed) an order paid on receipt (paymentMethod cash or card): how the guest paid; required there, otherwise 400 settled_with_required (docs/PAYMENTS.md, section 5). Ignored for online orders"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -13715,6 +14057,16 @@
               "completed",
               "returned_to_restaurant"
             ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "returned_to_restaurant: why the order came back (the history). Required for an order paid online (paymentStatus paid): 400 validation_error, field reason, code required"
+          },
+          "refund": {
+            "type": "boolean",
+            "default": false,
+            "description": "returned_to_restaurant of an order paid online: true returns the money to the guest the way a cancel does (Click by itself, Payme by hand in its cabinet); by default the payment stays paid (docs/PAYMENTS.md, 4.1). Ignored for other statuses"
           }
         },
         "required": [
@@ -13726,11 +14078,12 @@
         "properties": {
           "cash": {
             "type": "boolean",
-            "description": "Cash to the courier. Not offered while only external services deliver"
+            "description": "Pay on receipt (the guest pays the courier with banknotes or a card; docs/PAYMENTS.md). Not offered while only external services deliver"
           },
           "card": {
             "type": "boolean",
-            "description": "A card to the courier at the door. Not offered while only external services deliver"
+            "deprecated": true,
+            "description": "Removed: a card to the courier is no longer a separate method (docs/PAYMENTS.md). Accepted and ignored"
           },
           "online": {
             "type": "boolean",
@@ -13739,7 +14092,6 @@
         },
         "required": [
           "cash",
-          "card",
           "online"
         ]
       },
@@ -13891,7 +14243,7 @@
         "properties": {
           "delivery": {
             "type": "array",
-            "description": "The methods the venue switched on for delivery (order settings deliveryPayment): cash and card (to the courier) unless only external services deliver; click/payme when online is on and the venue set its keys",
+            "description": "The methods the venue switched on for delivery (order settings deliveryPayment): cash (pay on receipt) unless only external services deliver; click/payme when online is on and the venue set its keys; never card (docs/PAYMENTS.md)",
             "items": {
               "type": "string",
               "enum": [
@@ -15832,12 +16184,11 @@
             "example": [
               "cash"
             ],
-            "description": "Payment methods for delivery orders: the ones the venue switched on (order settings), without cash and card while only external services deliver, without online while no provider is connected. The exact online providers come from GET /checkout-config",
+            "description": "Payment methods for delivery orders: the ones the venue switched on (order settings), without cash while only external services deliver, without online while no provider is connected; card is no longer offered (docs/PAYMENTS.md). The exact online providers come from GET /checkout-config",
             "items": {
               "type": "string",
               "enum": [
                 "cash",
-                "card",
                 "online"
               ]
             }

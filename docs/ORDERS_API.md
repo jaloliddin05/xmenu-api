@@ -56,8 +56,9 @@ Webhook'и Click/Payme переводят заказ `awaiting_payment → pendi
   группы выполнены `required/min/max`; `quantity` 1..50 в строке и не больше 50 одного блюда
   на весь заказ (строки с разными модификаторами суммируются); филиал открыт;
   адрес принадлежит клиенту, и какой-то открытый филиал на него доставляет; минимальная сумма;
-  способ оплаты включён у тенанта (`paymentMethod`: `cash`, `card` — карта курьеру, только доставка, `click`,
-  `payme`; доставка — способы из `deliveryPayment` заведения, `GET /checkout-config`).
+  способ оплаты включён у тенанта (`paymentMethod`: `cash` — оплата при получении, `click`, `payme`; доставка —
+  способы из `deliveryPayment` заведения, `GET /checkout-config`; `card` больше не выбирается: всегда
+  `422 payment_method_unavailable`, `../../docs/PAYMENTS.md`).
 * `expectedDeliveryFee` — цена доставки, которую клиент видел в корзине (`deliveryFee` из `GET /delivery/quote`).
   Правила изменились → `409 delivery_fee_changed` с новой ценой; клиент показывает её и просит подтвердить.
 * `expectedTotal` — сумма, которую видел клиент. Не совпала → `409 price_changed`. У заведения с кассой iiko
@@ -185,8 +186,9 @@ cash ─────────────────────▶ pending_
 
 ### `paymentStatus`
 `not_required` (наличные) · `pending` · `paid` · `failed` · `cancelled` ·
-`refund_pending` · `refunded`. Отмена оплаченного онлайн-заказа →
-`refund_pending` (возврат через Click/Payme, `CancelTransaction`).
+`refund_pending` · `refunded`; `refunded_at` в `refundedAt`. Отмена оплаченного онлайн-заказа → `refund_pending`
+(возвращаем). Возврат, который ждёт человека (`refund_manual` у персонала), гость тоже видит как `refund_pending`
+(`API.md`, «Оплата онлайн и возвраты»).
 
 ## Коды ошибок
 
@@ -233,9 +235,9 @@ cash ─────────────────────▶ pending_
   "paymentMethods": { "delivery": ["cash", "click"], "pickup": ["cash", "click"] } }
 ```
 `currency` из настроек заведения (`organization_settings`). `paymentMethods.delivery`: способы, включённые
-заведением (`deliveryPayment` в `/order-settings`): `cash`, `card` (карта курьеру) только не при `courierMode:
+заведением (`deliveryPayment` в `/order-settings`): `cash` (оплата при получении) только не при `courierMode:
 external`, `click`/`payme` при включённом онлайне и ключах провайдера. `pickup`: `cash` всегда, `click`/`payme` с
-ключами, `card` никогда. Цена и минимум доставки зависят от
+ключами. `card` не отдаётся никогда. Цена и минимум доставки зависят от
 адреса: `GET /delivery/quote`. Значения задаёт ресторан: `PUT /order-settings`, `PUT /branch/:id/delivery-pricing` и
 `PUT /payment-provider/:provider`.
 
@@ -247,9 +249,11 @@ external`, `click`/`payme` при включённом онлайне и клю�
 | GET | `/order/board?branchId=` | доска оператора: все живые заказы без пагинации, облегчённо (без имени, телефона гостя и журнала), признаки внимания, срок автоотмены, итоги дня (`API.md`, «Доска заказов») |
 | GET | `/order/:id` | детали + клиент + курьер + журнал статусов |
 | POST | `/order/:id/accept` `{expectedStatus?}` | принять |
-| POST | `/order/:id/reject` `{reason?, expectedStatus?}` | отменить с причиной на любом шаге до конечного (оплаченный — возврат) |
-| POST | `/order/:id/advance` `{expectedStatus?, override?}` | следующий этап по типу заказа; доставка: `accepted` → `ready` (с очередью кухни `accepted` → `preparing` → `ready`), дальше двигает курьер; заказ под iiko без `override` → `409 pos_status_managed` (`API.md`, «Доска заказов») |
-| POST | `/order/:id/status` `{status, expectedStatus?, override?}` | `accepted`, `preparing`, `ready`, `completed` (самовывоз), `returned_to_restaurant` (решение по проблеме у двери), если машина состояний разрешает; самовывоз `ready` из `accepted` проходит `preparing` в той же транзакции (два шага в журнале) |
+| POST | `/order/:id/reject` `{reason?, refund?, expectedStatus?}` | отменить с причиной на любом шаге до конечного; оплаченный после принятия: `reason` обязателен, `refund: false` оставляет оплату `paid` (`API.md`, «Оплата онлайн и возвраты») |
+| GET | `/order/refunds?status=refund_manual` | «Нужен возврат»: заказы, возврат которых ждёт человека |
+| POST | `/order/:id/refund/manual` `{note?}` | step-up; деньги возвращены вручную: `refund_manual` → `refunded` |
+| POST | `/order/:id/advance` `{expectedStatus?, override?, settledWith?}` | следующий этап по типу заказа; доставка: `accepted` → `ready` (с очередью кухни `accepted` → `preparing` → `ready`), дальше двигает курьер; заказ под iiko без `override` → `409 pos_status_managed` (`API.md`, «Доска заказов») |
+| POST | `/order/:id/status` `{status, expectedStatus?, override?, settledWith?, reason?, refund?}` | `accepted`, `preparing`, `ready`, `completed` (самовывоз), `returned_to_restaurant` (решение по проблеме у двери; у оплаченного онлайн `reason` обязателен, `refund: true` возвращает деньги, по умолчанию остаются `paid`), если машина состояний разрешает; самовывоз `ready` из `accepted` проходит `preparing` в той же транзакции (два шага в журнале) |
 | PUT | `/order/:id/courier` `{courierId}` | назначить или переназначить курьера на смене до «Забрал» (`docs/API.md`, «Курьеры») |
 | DELETE | `/order/:id/courier` | снять курьера до «Забрал» |
 | GET/PUT | `/order-settings` | минимум самовывоза, шаг округления цены доставки, способ доставки, таймауты, напоминания доставки, ставка курьерам |
@@ -257,7 +261,9 @@ external`, `click`/`payme` при включённом онлайне и клю�
 | GET/PUT | `/payment-provider[/:provider]` | ключи Click/Payme (хранятся зашифрованно) |
 
 Запрещённый переход → `409 order_status_conflict` (`details.status` — текущий статус). `expectedStatus`: статус, который\nвидел оператор (карточка доски); заказ в другом статусе не двигается → `409`, в том числе когда другой оператор\nуже сделал то же самое. Без поля повтор того же действия отвечает `200` (старый дашборд). Тот же путь используют кнопки в Telegram-группе
-филиала (`POST /telegram/orders/webhook`); у доставки там одна кнопка «Готов».
+филиала (`POST /telegram/orders/webhook`); у доставки там одна кнопка «Готов». Выдача (`completed`) заказа с оплатой
+при получении требует `settledWith` (`cash` | `card`, иначе `400 settled_with_required`); в чате у такого самовывоза
+две кнопки «Выдан · наличные» и «Выдан · картой».
 
 В ответе персоналу дополнительно: `courier` `{ id, name, phone } | null` (назначенный сейчас, в любом статусе),
 `courierAssignedAt`, `doorProblemReason` (`changed_mind | wrong_order | quality | other` при `refused`), `readyAt`,

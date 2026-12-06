@@ -12,6 +12,7 @@ export const STEP_UP_ACTIONS = [
   'iiko_disconnected',
   'organization_deleted',
   'account_deleted',
+  'refund_marked_manual',
 ] as const;
 export type StepUpAction = (typeof STEP_UP_ACTIONS)[number];
 

@@ -89,7 +89,7 @@ export class CreateOrderDto {
   @ApiProperty({
     enum: PAYMENT_METHODS,
     description:
-      'One of GET /checkout-config paymentMethods for the chosen mode; otherwise 422 payment_method_unavailable. card: a card to the courier, delivery only',
+      'One of GET /checkout-config paymentMethods for the chosen mode; otherwise 422 payment_method_unavailable. card is no longer offered (docs/PAYMENTS.md): always 422 payment_method_unavailable',
   })
   @IsIn(PAYMENT_METHODS)
   readonly paymentMethod: PaymentMethod;

@@ -90,9 +90,13 @@ export class PaymentProviderController {
   }
 
   @StaffAccess('venue')
+  @StepUp('payment_keys_changed')
   @Post(':provider/disable')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: "Provayderni o'chirish (kalitlar saqlanadi)" })
+  @ApiOperation({
+    summary:
+      "Provayderni o'chirish (kalitlar saqlanadi); step-up (docs/PAYMENTS.md, 6)",
+  })
   async disable(
     @Param('provider', new ParseEnumPipe(ProviderParam))
     provider: OnlineProvider,

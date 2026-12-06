@@ -71,24 +71,28 @@ describe('GET/PUT /order-settings: payment methods at delivery (W13-05, W13F-04)
       .expect(200);
     expect(res.body.deliveryPayment).toEqual({
       cash: true,
-      card: false,
       online: false,
     });
   });
 
-  it('switches cash and a card to the courier', async () => {
+  it('card is no longer a method: accepted from an old dashboard, ignored, never answered (docs/PAYMENTS.md)', async () => {
+    providers = ['click'];
     const res = await put({
-      deliveryPayment: { cash: false, card: true, online: false },
+      deliveryPayment: { cash: false, card: true, online: true },
     }).expect(200);
-    expect(res.body.deliveryPayment).toEqual({
-      cash: false,
-      card: true,
-      online: false,
-    });
+    expect(res.body.deliveryPayment).toEqual({ cash: false, online: true });
     expect(row).toMatchObject({
       delivery_pay_cash: false,
-      delivery_pay_card: true,
+      delivery_pay_online: true,
     });
+    expect(row).not.toHaveProperty('delivery_pay_card');
+    // card alone leaves nothing: refused like every switch off
+    const off = await put({
+      deliveryPayment: { cash: false, card: true, online: false },
+    }).expect(400);
+    expect(off.body.fields).toEqual([
+      expect.objectContaining({ code: 'delivery_payment_required' }),
+    ]);
   });
 
   it('online without a connected provider: 400 invalid_settings with a field code, nothing saved', async () => {
@@ -125,7 +129,7 @@ describe('GET/PUT /order-settings: payment methods at delivery (W13-05, W13F-04)
     ]);
   });
 
-  it('only external services with cash and card: 400 on courierMode, nothing saved; the venue row is locked', async () => {
+  it('only external services with cash: 400 on courierMode, nothing saved; the venue row is locked', async () => {
     await put({
       deliveryPayment: { cash: true, card: true, online: false },
     }).expect(200);

@@ -85,28 +85,34 @@ const RULES: Record<OrderStatusName, Rule[]> = {
     // The guest cancels only until the restaurant accepts, pickup and delivery alike (docs/DELIVERY.md)
     { to: 'cancelled', actors: ['restaurant', 'payment', 'pos'] },
   ],
+  // 'payment' below: Payme returned the money from its cabinet before the order was handed over
+  // (docs/PAYMENTS.md, 4.3): the order is cancelled with the reason payment_refunded
   preparing: [
     { to: 'ready', actors: ['restaurant', 'pos'] },
     { to: 'handed_to_external', actors: ['restaurant'], only: 'delivery' },
-    { to: 'cancelled', actors: ['restaurant', 'pos'] },
+    { to: 'cancelled', actors: ['restaurant', 'pos', 'payment'] },
   ],
   ready: [
     { to: 'completed', actors: ['restaurant', 'pos'], only: 'pickup' },
     { to: 'on_the_way', actors: ['courier', 'pos'], only: 'delivery' },
     { to: 'handed_to_external', actors: ['restaurant'], only: 'delivery' },
-    { to: 'cancelled', actors: ['restaurant', 'pos'] },
+    { to: 'cancelled', actors: ['restaurant', 'pos', 'payment'] },
   ],
   on_the_way: [
     { to: 'completed', actors: ['courier', 'pos'], only: 'delivery' },
     { to: 'ready', actors: ['courier', 'system'], only: 'delivery' },
     { to: 'problem_at_door', actors: ['courier'], only: 'delivery' },
-    { to: 'cancelled', actors: ['restaurant', 'pos'], only: 'delivery' },
+    {
+      to: 'cancelled',
+      actors: ['restaurant', 'pos', 'payment'],
+      only: 'delivery',
+    },
   ],
   problem_at_door: [
     { to: 'completed', actors: ['courier'], only: 'delivery' },
     { to: 'returned_to_restaurant', actors: ['restaurant'], only: 'delivery' },
     { to: 'ready', actors: ['system'], only: 'delivery' },
-    { to: 'cancelled', actors: ['restaurant'], only: 'delivery' },
+    { to: 'cancelled', actors: ['restaurant', 'payment'], only: 'delivery' },
   ],
   completed: [],
   cancelled: [],

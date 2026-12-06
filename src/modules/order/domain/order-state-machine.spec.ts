@@ -92,6 +92,11 @@ describe('order state machine', () => {
         'ready -> cancelled by pos',
         'on_the_way -> completed by pos',
         'on_the_way -> cancelled by pos',
+        // Payme returned the money from its cabinet before handing over (docs/PAYMENTS.md, 4.3)
+        'preparing -> cancelled by payment',
+        'ready -> cancelled by payment',
+        'on_the_way -> cancelled by payment',
+        'problem_at_door -> cancelled by payment',
       ].sort(),
     );
   });
@@ -114,6 +119,9 @@ describe('order state machine', () => {
         'preparing -> cancelled by pos',
         'ready -> completed by pos',
         'ready -> cancelled by pos',
+        // Payme returned the money from its cabinet before handing over (docs/PAYMENTS.md, 4.3)
+        'preparing -> cancelled by payment',
+        'ready -> cancelled by payment',
       ].sort(),
     );
   });

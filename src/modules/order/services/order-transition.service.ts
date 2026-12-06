@@ -32,6 +32,7 @@ import {
 } from '../domain/kitchen';
 import { OpsNotifierService } from '../notifications/ops-notifier.service';
 import { LiveEventBus } from 'src/modules/live/live-event-bus';
+import { RefundAlertService } from '../notifications/refund-alert.service';
 
 /** Journal note of a kitchen step marked by hand while iiko leads the order */
 export const POS_OVERRIDE_NOTE = 'pos_override';
@@ -77,6 +78,17 @@ export interface TransitionInput {
   doorProblem?: { kind: 'no_answer' | 'refused'; reason?: string };
   /** completed, cash order: how the guest paid the courier (banknotes by default, or a card) */
   cashCollected?: 'cash' | 'card';
+  /**
+   * completed by the restaurant, cash order: how the guest paid on handing over (docs/PAYMENTS.md, section 5);
+   * required there (400 settled_with_required)
+   */
+  settledWith?: 'cash' | 'card';
+  /**
+   * cancelled by the restaurant after accepting a paid order: false keeps the payment paid (the money was not
+   * returned through Xmenu). Ignored before accepting: a paid order cancelled then is always refunded.
+   * returned_to_restaurant of a paid order: true returns the money the same way as a cancel (by default it is kept)
+   */
+  refund?: boolean;
   /** handed_to_external: the service and what the venue paid it */
   external?: { service: string; cost: number };
   /**
@@ -84,6 +96,63 @@ export interface TransitionInput {
    * journal says so and the platform ops chat hears it. Ignored for any other order
    */
   override?: boolean;
+}
+
+/** Payme's reason "cancelled by timeout" (docs/PAYMENTS.md, F1) */
+const PAYME_TIMEOUT_REASON = 4;
+
+/**
+ * How a cash order was settled on completed (docs/PAYMENTS.md, section 5): the operator says it (required), a
+ * courier's mark at the door is it, a POS that does not report it gives unknown. Online orders: not set.
+ */
+export function settledWith(
+  order: Pick<customer_order, 'payment_method'>,
+  input: Pick<TransitionInput, 'actor' | 'settledWith'>,
+  cashCollected: unknown,
+): 'cash' | 'card' | 'unknown' | null {
+  if (!paidAtDoor(order.payment_method)) return null;
+  if (input.actor === 'restaurant') {
+    if (!input.settledWith) throw new AppException('settled_with_required');
+    return input.settledWith;
+  }
+  if (input.actor === 'courier')
+    return cashCollected === 'card' || cashCollected === 'cash'
+      ? cashCollected
+      : 'unknown';
+  return 'unknown';
+}
+
+/**
+ * What a cancel does with the money of a paid order (docs/PAYMENTS.md, 4.1): before accepting always a refund;
+ * after accepting the restaurant may keep the payment (refund: false). Click refunds through the provider,
+ * Payme only by hand in its cabinet.
+ */
+export function refundOnCancel(
+  order: Pick<customer_order, 'payment_method'>,
+  from: OrderStatusName,
+  input: Pick<TransitionInput, 'actor' | 'refund'>,
+): 'provider' | 'manual' | 'none' {
+  // Payme cancelled the payment itself: the money is back already (PrismaPaymeStore.cancelTx)
+  if (input.actor === 'payment') return 'none';
+  if (
+    input.refund === false &&
+    input.actor === 'restaurant' &&
+    from !== 'pending_acceptance'
+  )
+    return 'none';
+  return order.payment_method === 'payme' ? 'manual' : 'provider';
+}
+
+/**
+ * The money of a paid order that came back to the restaurant (docs/PAYMENTS.md, 4.1): kept unless the restaurant
+ * asks for a refund, which then goes the way of a cancel.
+ */
+export function refundOnReturn(
+  order: Pick<customer_order, 'payment_method'>,
+  input: Pick<TransitionInput, 'refund'>,
+): 'provider' | 'manual' | 'none' {
+  if (input.refund !== true) return 'none';
+  return order.payment_method === 'payme' ? 'manual' : 'provider';
 }
 
 /** Why the operator gets an urgent message about a delivery. */
@@ -98,6 +167,10 @@ export type Effect =
   | { type: 'placed' }
   | { type: 'payment_window'; expiresAt: Date }
   | { type: 'refund' }
+  /** The refund waits for a person (docs/PAYMENTS.md, 4.5): the venue hears it in the chat and by push */
+  | { type: 'refund_manual' }
+  /** Payme returned the money of an active order, cancelled now: the branch chat hears it (PAYMENTS.md, 4.3) */
+  | { type: 'payment_refunded' }
   /** Rebuild the order card in this courier's chat */
   | { type: 'courier_card'; courierId: string }
   | { type: 'operator_alert'; kind: OperatorAlertKind }
@@ -170,6 +243,7 @@ export class OrderTransitionService {
     private readonly staffPush: StaffPushService,
     private readonly ops: OpsNotifierService,
     @Optional() private readonly live?: LiveEventBus,
+    @Optional() private readonly refunds?: RefundAlertService,
   ) {}
 
   async transitionInTx(
@@ -234,6 +308,7 @@ export class OrderTransitionService {
         data.completed_at = now;
         if (order.fulfillment === 'delivery' && order.courier_id)
           Object.assign(data, await this.deliveredByCourier(tx, order, input));
+        data.settled_with = settledWith(order, input, data.cash_collected);
         // Own couriers of a venue with iiko: iiko hears "on the way" and "delivered" (docs/IIKO.md, "Курьеры")
         if (input.actor === 'courier') {
           const handed = await tx.pos_order.updateMany({
@@ -250,6 +325,10 @@ export class OrderTransitionService {
         break;
       case 'on_the_way':
         data.picked_up_at = now;
+        break;
+      case 'returned_to_restaurant':
+        if (order.payment_status === 'paid')
+          this.startRefund(refundOnReturn(order, input), data, effects, now);
         break;
       case 'handed_to_external':
         // Only instead of an own courier (docs/DELIVERY.md, "Передача внешней службе")
@@ -292,6 +371,18 @@ export class OrderTransitionService {
       case 'awaiting_payment':
         data.payment_status = 'pending';
         data.payment_expires_at = input.paymentExpiresAt ?? null;
+        // A new payment attempt (docs/PAYMENTS.md, F1): an open Payme transaction of the last attempt would
+        // refuse the new one for 12 hours; it is closed here as timed out (reason 4), CheckTransaction says so
+        if (from === 'payment_failed')
+          await tx.order_payment.updateMany({
+            where: { order_id: order.id, provider: 'payme', provider_state: 1 },
+            data: {
+              provider_state: -1,
+              status: 'cancelled',
+              cancel_reason: PAYME_TIMEOUT_REASON,
+              cancelled_at: now,
+            },
+          });
         if (input.paymentExpiresAt)
           effects.push({
             type: 'payment_window',
@@ -303,11 +394,14 @@ export class OrderTransitionService {
         data.cancel_reason = input.reason ?? null;
         data.cancelled_at = now;
         data.payment_expires_at = null;
-        if (order.payment_status === 'paid') {
-          // Pul olingan — qaytarish navbatga qo'yiladi (Click avtomatik, Payme qo'lda).
-          data.payment_status = 'refund_pending';
-          effects.push({ type: 'refund' });
-        } else if (order.payment_status === 'pending') {
+        if (order.payment_status === 'paid')
+          this.startRefund(
+            refundOnCancel(order, from, input),
+            data,
+            effects,
+            now,
+          );
+        else if (order.payment_status === 'pending') {
           data.payment_status = 'cancelled';
         }
         // Changing an order already in iiko is out of the MVP: the operator cancels it there by hand
@@ -351,6 +445,34 @@ export class OrderTransitionService {
       where: { id: order.id },
     });
     return { order: fresh, from, effects };
+  }
+
+  /** Puts the payment of a paid order on its way back (docs/PAYMENTS.md, 4.2 and 4.3); 'none' keeps it paid. */
+  private startRefund(
+    refund: 'provider' | 'manual' | 'none',
+    data: Prisma.customer_orderUncheckedUpdateManyInput,
+    effects: Effect[],
+    now: Date,
+  ) {
+    if (refund === 'manual') {
+      // Payme has no refund API: the venue cancels the payment in its cabinet, Payme then calls
+      // CancelTransaction (docs/PAYMENTS.md, 4.3)
+      data.payment_status = 'refund_manual';
+      data.refund_manual_reason = 'payme_cabinet';
+      effects.push({ type: 'refund_manual' });
+    } else if (refund === 'provider' && !this.queues.enabled) {
+      // No queue will run the Click refund (ORDER_QUEUES=off): a person returns the money
+      data.payment_status = 'refund_manual';
+      data.refund_manual_reason = 'retries_exhausted';
+      effects.push({ type: 'refund_manual' });
+    } else if (refund === 'provider') {
+      // Click returns the money by itself (the refunds queue, docs/PAYMENTS.md, 4.2); the sweeper watches the
+      // moment it was asked for
+      data.payment_status = 'refund_pending';
+      data.refund_requested_at = now;
+      data.refund_requeued_at = null;
+      effects.push({ type: 'refund' });
+    }
   }
 
   /**
@@ -598,6 +720,12 @@ export class OrderTransitionService {
             break;
           case 'refund':
             await this.queues.enqueueRefund(order.id);
+            break;
+          case 'refund_manual':
+            await this.refunds?.refundManual(order.id);
+            break;
+          case 'payment_refunded':
+            await this.restaurant.alertPaymentRefunded(order.id);
             break;
           case 'courier_card':
             await this.queues.enqueueCourierCard(

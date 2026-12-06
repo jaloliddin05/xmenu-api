@@ -341,6 +341,17 @@ export const ERROR_CODES = spec({
     when: 'Владелец: действие с заказом недоступно в его статусе; `details.status`',
     details: ['status'],
   },
+  settled_with_required: {
+    status: 400,
+    message: 'How the guest paid is required to hand over this order',
+    when: 'Оператор выдаёт заказ с оплатой при получении (`cash`) без `settledWith` (`cash` или `card`)',
+  },
+  refund_not_manual: {
+    status: 409,
+    message: 'The refund of this order does not wait for a person',
+    when: 'Отметка «деньги возвращены вручную» для заказа, оплата которого не в `refund_manual`; `details.paymentStatus`',
+    details: ['paymentStatus'],
+  },
   order_courier_locked: {
     status: 409,
     message: 'The courier has picked up the order',

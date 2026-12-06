@@ -42,7 +42,6 @@ interface Venue {
   payment: {
     courier_mode: 'own' | 'external' | 'both';
     delivery_pay_cash: boolean;
-    delivery_pay_card: boolean;
     delivery_pay_online: boolean;
   };
   /** Enabled online providers */
@@ -80,7 +79,6 @@ const fresh = (id: string): Venue => ({
   payment: {
     courier_mode: 'own',
     delivery_pay_cash: true,
-    delivery_pay_card: false,
     delivery_pay_online: false,
   },
   providers: [],
@@ -420,11 +418,10 @@ describe('Organization channels and publication (owner)', () => {
         'delivery_payment',
       ],
       [
-        'only external services deliver, cash and card only (W13F-04)',
+        'only external services deliver, cash only (W13F-04)',
         (v) =>
           Object.assign(v.payment, {
             courier_mode: 'external',
-            delivery_pay_card: true,
           }),
         'delivery_payment',
       ],

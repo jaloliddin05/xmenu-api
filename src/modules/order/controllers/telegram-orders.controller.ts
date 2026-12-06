@@ -223,13 +223,25 @@ export class TelegramOrdersController {
       return void (await this.restaurant.refreshMessage(order.id));
     }
 
-    const result = await this.staff.perform(
-      null,
-      order.id,
-      parsed.action,
-      `tg:${cq.from.id}`,
-      parsed.expected,
-    );
+    let result: Awaited<ReturnType<OrderStaffService['perform']>>;
+    try {
+      result = await this.staff.perform(
+        null,
+        order.id,
+        parsed.action,
+        `tg:${cq.from.id}`,
+        parsed.expected,
+      );
+    } catch (e) {
+      // A plain "handed over" button of an order paid on receipt (drawn before it needed the payment kind)
+      if (!(e instanceof AppException && e.code === 'settled_with_required'))
+        throw e;
+      await this.telegram.answerCallbackQuery(
+        cq.id,
+        'Кнопка устарела, обновлено',
+      );
+      return void (await this.restaurant.refreshMessage(order.id));
+    }
     if (result.changed) {
       await this.telegram.answerCallbackQuery(cq.id, toast(parsed.action));
     } else {
@@ -241,7 +253,7 @@ export class TelegramOrdersController {
 }
 
 /**
- * `o:<a|r|n>:<status>:<orderId>`; the old form without the status (`o:<a|r|n>:<orderId>`, buttons drawn before)
+ * `o:<a|r|n|hc|hk>:<status>:<orderId>` (hc, hk: handed over, paid with banknotes or a card); the old form without the status (`o:<a|r|n>:<orderId>`, buttons drawn before)
  * parses with `expected` undefined. An unknown status is no button of ours.
  */
 export function parseCallback(data: string | undefined): {
@@ -252,7 +264,7 @@ export function parseCallback(data: string | undefined): {
   if (!data) return null;
   const uuid = '[0-9a-fA-F-]{36}';
   const m = new RegExp(
-    `^(${escapeRe(CALLBACK.accept)}|${escapeRe(CALLBACK.reject)}|${escapeRe(CALLBACK.next)})(?:([a-z_]+):)?(${uuid})$`,
+    `^(${[CALLBACK.accept, CALLBACK.reject, CALLBACK.next, CALLBACK.handCash, CALLBACK.handCard].map(escapeRe).join('|')})(?:([a-z_]+):)?(${uuid})$`,
   ).exec(data);
   if (!m) return null;
   const expected = m[2] as OrderStatusName | undefined;
@@ -262,7 +274,11 @@ export function parseCallback(data: string | undefined): {
       ? { type: 'accept' }
       : m[1] === CALLBACK.reject
         ? { type: 'reject', reason: 'declined' }
-        : { type: 'next' };
+        : m[1] === CALLBACK.handCash
+          ? { type: 'next', settledWith: 'cash' }
+          : m[1] === CALLBACK.handCard
+            ? { type: 'next', settledWith: 'card' }
+            : { type: 'next' };
   return expected
     ? { action, orderId: m[3], expected }
     : { action, orderId: m[3] };

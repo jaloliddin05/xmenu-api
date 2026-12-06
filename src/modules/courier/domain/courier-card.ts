@@ -127,8 +127,6 @@ export interface CardContext {
   readyFromBranch: number;
   /** The refusal reasons menu is open on this card */
   refuseMenu?: boolean;
-  /** Cash and card the venue takes at the door now (doorPaymentMethods): which payment buttons to show */
-  doorMethods: readonly ('cash' | 'card')[];
 }
 
 export function courierCardStatus(
@@ -252,9 +250,9 @@ function keyboardFor(
     callback_data: encodeCourierAction(action),
   });
   const id = order.id;
-  // Paid at the door: the chosen method first, the other one if the venue takes it now (banknotes are
-  // handed in at the shift end, a card is not reconciled); online: just "delivered"
-  const choices = doorPaymentChoices(order.paymentMethod, ctx.doorMethods);
+  // Paid at the door: banknotes or a card, the guest decides there (banknotes are handed in at the shift end,
+  // a card is not reconciled); online: just "delivered"
+  const choices = doorPaymentChoices(order.paymentMethod);
   const deliveredRows: InlineButton[][] = choices.length
     ? choices.map((m) => [
         m === 'cash'

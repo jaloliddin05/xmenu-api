@@ -196,7 +196,7 @@ describe('PaymeProtocol', () => {
     const { payme } = setup();
     await create(payme, 'p1');
     expect(((await create(payme, 'p2')) as any).error.code).toBe(
-      PAYME_ERROR.ORDER_HAS_TRANSACTION,
+      PAYME_ERROR.CANT_PERFORM,
     );
   });
 

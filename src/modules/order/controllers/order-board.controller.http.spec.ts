@@ -1,10 +1,16 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { createHttpApp, staffToken } from 'src/infra/testing/http-app.fake';
+import {
+  createHttpApp,
+  staffToken,
+  stepUpToken,
+} from 'src/infra/testing/http-app.fake';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import { OrderBoardService } from '../services/order-board.service';
 import { OrderSettingsService } from '../services/order-settings.service';
 import { OrderStaffService } from '../services/order-staff.service';
+import { OrderRefundService } from '../services/order-refund.service';
+import { AppException } from 'src/infra/errors/app-exception';
 import { StaffOrderController } from './staff-order.controller';
 
 /** GET /order/board (docs/API.md, "Доска заказов"): the light board of live orders. */
@@ -68,6 +74,7 @@ describe('GET /order/board', () => {
       customer_order: {
         findMany,
         count: jest.fn(async ({ where }) => {
+          if (where.payment_status === 'refund_manual') return 2;
           if (where.placed_at) {
             placedWhere = where;
             return 7;
@@ -90,6 +97,7 @@ describe('GET /order/board', () => {
           OrderBoardService,
           { provide: PrismaService, useValue: prisma },
           { provide: OrderStaffService, useValue: {} },
+          { provide: OrderRefundService, useValue: {} },
           {
             provide: OrderSettingsService,
             useValue: {
@@ -335,6 +343,7 @@ describe('GET /order?finished', () => {
         providers: [
           { provide: OrderStaffService, useValue: { list } },
           { provide: OrderBoardService, useValue: {} },
+          { provide: OrderRefundService, useValue: {} },
         ],
       },
       [{ id: 'operator', role: 'operator', organization: { id: ORG } }],
@@ -377,5 +386,92 @@ describe('GET /order?finished', () => {
       ORG,
       expect.objectContaining({ finished: undefined }),
     );
+  });
+});
+
+describe('refunds that wait for a person (docs/PAYMENTS.md, 4.5)', () => {
+  let app: INestApplication;
+  const ORDER = '44444444-4444-4444-8444-444444444444';
+  const list = jest.fn(async () => ({ count: 0, items: [] }));
+  const markManual = jest.fn(async (..._a: unknown[]) => undefined);
+  const get = jest.fn(async () => ({ id: ORDER, paymentStatus: 'refunded' }));
+
+  beforeAll(async () => {
+    app = await createHttpApp(
+      {
+        controllers: [StaffOrderController],
+        providers: [
+          { provide: OrderStaffService, useValue: { get } },
+          { provide: OrderBoardService, useValue: {} },
+          { provide: OrderRefundService, useValue: { list, markManual } },
+        ],
+      },
+      [{ id: 'operator', role: 'operator', organization: { id: ORG } }],
+    );
+  });
+  afterAll(() => app.close());
+  beforeEach(() => {
+    list.mockClear();
+    markManual.mockClear();
+  });
+
+  it('the list asks for refund_manual only', async () => {
+    await request(app.getHttpServer())
+      .get('/order/refunds?status=refund_manual')
+      .set('Authorization', `Bearer ${staffToken('operator')}`)
+      .expect(200);
+    expect(list).toHaveBeenCalledWith(ORG);
+    const res = await request(app.getHttpServer())
+      .get('/order/refunds?status=refunded')
+      .set('Authorization', `Bearer ${staffToken('operator')}`)
+      .expect(400);
+    expect(res.body.fields).toEqual([
+      expect.objectContaining({ field: 'status', code: 'is_in' }),
+    ]);
+  });
+
+  const mark = (body: object, stepUp = true) => {
+    const r = request(app.getHttpServer())
+      .post(`/order/${ORDER}/refund/manual`)
+      .set('Authorization', `Bearer ${staffToken('operator')}`);
+    return (
+      stepUp ? r.set('X-Step-Up-Token', stepUpToken('operator')) : r
+    ).send(body);
+  };
+
+  it('marking the money returned needs a fresh password', async () => {
+    const res = await mark({}, false).expect(403);
+    expect(res.body.code).toBe('step_up_required');
+    expect(markManual).not.toHaveBeenCalled();
+  });
+
+  it('with step-up: the service gets the venue, the staff member and the note; the answer is the order', async () => {
+    const res = await mark({ note: 'returned in cash' }).expect(200);
+    expect(markManual).toHaveBeenCalledWith(
+      ORG,
+      ORDER,
+      'operator',
+      'returned in cash',
+    );
+    expect(res.body).toEqual({ id: ORDER, paymentStatus: 'refunded' });
+  });
+
+  it('a note over 200 characters is a field error', async () => {
+    const res = await mark({ note: 'x'.repeat(201) }).expect(400);
+    expect(res.body.code).toBe('validation_error');
+    expect(markManual).not.toHaveBeenCalled();
+  });
+
+  it('a refund that does not wait for a person: 409 refund_not_manual', async () => {
+    markManual.mockRejectedValueOnce(
+      new AppException('refund_not_manual', {
+        details: { paymentStatus: 'refunded' },
+      }),
+    );
+    const res = await mark({}).expect(409);
+    expect(res.body).toMatchObject({
+      code: 'refund_not_manual',
+      details: { paymentStatus: 'refunded' },
+    });
   });
 });

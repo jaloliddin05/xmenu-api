@@ -95,10 +95,20 @@ export class OrderViewDto {
       'failed',
       'cancelled',
       'refund_pending',
+      'refund_manual',
       'refunded',
     ],
+    description:
+      'Guest: a refund that waits for a person (refund_manual) is shown as refund_pending (docs/PAYMENTS.md, 4.4). Staff: the real status, refund_manual included',
   })
   paymentStatus: string;
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description: 'paymentStatus refunded: when the money came back',
+  })
+  refundedAt: string | null;
   @ApiProperty({
     type: OrderPaymentDto,
     nullable: true,
@@ -290,6 +300,84 @@ export class PosOrderViewDto {
 }
 
 /** GET /order/:id and the result of staff actions: the order plus customer and status history. */
+/** The refund of a paid order (docs/PAYMENTS.md, section 3); all null while there is none */
+export class OrderRefundDto {
+  @ApiProperty({
+    enum: [
+      'payme_cabinet',
+      'provider_rejected',
+      'retries_exhausted',
+      'provider_unknown',
+    ],
+    nullable: true,
+    description:
+      'paymentStatus refund_manual: why the money did not come back by itself. payme_cabinet: cancel the payment in the Payme Business cabinet; provider_rejected: Click refused the reversal on its terms; retries_exhausted: Click did not answer; provider_unknown: nothing to call',
+  })
+  manualReason: string | null;
+  @ApiProperty({
+    enum: ['provider', 'manual'],
+    nullable: true,
+    description:
+      'paymentStatus refunded: provider (Click reversal, Payme CancelTransaction) or manual (marked by staff)',
+  })
+  source: string | null;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  refundedAt: string | null;
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'manual: the staff member who marked it',
+  })
+  refundedByStaffId: string | null;
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    maxLength: 200,
+    description: 'manual: the note of the staff member',
+  })
+  note: string | null;
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'Payme confirmed the refund (CancelTransaction): the moment it did. For a refund marked by hand first, the manual fields stay as they were (docs/PAYMENTS.md, 4.3)',
+  })
+  providerConfirmedAt: string | null;
+}
+
+/** GET /order/refunds: one order whose refund waits for a person (no guest data) */
+export class RefundListItemDto {
+  @ApiProperty() id: string;
+  @ApiProperty() number: number;
+  @ApiProperty({ description: 'Order status (cancelled for most)' })
+  status: string;
+  @ApiProperty() total: number;
+  @ApiProperty({ example: 'UZS' }) currency: string;
+  @ApiProperty({ enum: ['click', 'payme'] }) paymentMethod: string;
+  @ApiProperty({
+    enum: [
+      'payme_cabinet',
+      'provider_rejected',
+      'retries_exhausted',
+      'provider_unknown',
+    ],
+  })
+  refundManualReason: string;
+  @ApiProperty() branchId: string;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  cancelledAt: string | null;
+  @ApiProperty({ type: String, format: 'date-time' }) createdAt: string;
+}
+
+export class RefundListDto {
+  @ApiProperty({
+    description: 'How many refunds wait (the counter in the board header)',
+  })
+  count: number;
+  @ApiProperty({ type: [RefundListItemDto] }) items: RefundListItemDto[];
+}
+
 export class StaffOrderViewDto extends OrderViewDto {
   @ApiProperty({ type: OrderCustomerDto }) customer: OrderCustomerDto;
   @ApiProperty({
@@ -339,6 +427,15 @@ export class StaffOrderViewDto extends OrderViewDto {
       'Delivered orders paid at the door (cash or card): banknotes (handed in at the shift end) or a card to the courier',
   })
   cashCollected: 'cash' | 'card' | null;
+  @ApiProperty({
+    enum: ['cash', 'card', 'unknown'],
+    nullable: true,
+    description:
+      'Completed orders paid on receipt (paymentMethod cash or card): how the guest paid on handing over; unknown when the POS did not say. null for online orders and before completed (docs/PAYMENTS.md, section 5)',
+  })
+  settledWith: 'cash' | 'card' | 'unknown' | null;
+  @ApiProperty({ type: OrderRefundDto })
+  refund: OrderRefundDto;
   @ApiProperty({ type: OrderExternalDto, nullable: true })
   external: OrderExternalDto | null;
   @ApiProperty({

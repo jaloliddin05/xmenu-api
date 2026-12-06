@@ -81,7 +81,6 @@ describe('PosIntegrationService', () => {
       },
       organization_order_settings: {
         findUnique: jest.fn(async () => ({
-          delivery_pay_card: false,
           delivery_pay_online: false,
         })),
       },

@@ -23,22 +23,17 @@ export interface PosStepState {
   branchLinks: number;
   /** Payment methods linked to POS payment types */
   paymentMethods: string[];
-  /** Methods that need a link: cash always (pickup), card and online when the venue offers them */
+  /** Methods that need a link: cash always (pickup), online when the venue offers it */
   requiredPaymentMethods: string[];
   deliveryItemId: string | null;
   externalMenuId: string | null;
 }
 
-/** Payment methods that must be linked: pickup always takes cash; delivery adds what the venue switched on. */
+/** Payment methods that must be linked: pickup always takes cash; delivery adds online when switched on. */
 export function requiredPaymentMethods(settings: {
-  delivery_pay_card: boolean;
   delivery_pay_online: boolean;
 }): string[] {
-  return [
-    'cash',
-    ...(settings.delivery_pay_card ? ['card'] : []),
-    ...(settings.delivery_pay_online ? ['online'] : []),
-  ];
+  return ['cash', ...(settings.delivery_pay_online ? ['online'] : [])];
 }
 
 export function stepStatus(s: PosStepState): Record<PosStep, 'done' | 'todo'> {

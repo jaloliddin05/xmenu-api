@@ -128,9 +128,20 @@ describe('CustomerNotifierService: guest order notifications', () => {
     );
   });
 
-  it('refund of a Mini App order goes the same way', async () => {
-    const t = setup({ status: 'cancelled' });
+  it('refund of a Mini App order goes the same way, with the sum and the time (docs/PAYMENTS.md, 4.4)', async () => {
+    const t = setup({
+      status: 'cancelled',
+      total: 50000,
+      currency: 'UZS',
+      refunded_at: new Date('2026-12-06T09:05:00Z'),
+    });
     await t.notifier.notifyRefunded('o1');
+    expect(t.queues.enqueueGuestNotification).toHaveBeenCalledWith({
+      orderId: 'o1',
+      text: expect.stringContaining(
+        '50 000 сум возвращены на карту 06.12.2026 14:05',
+      ),
+    });
     await t.runJob(0);
     expect(t.telegram.call).toHaveBeenCalledWith(
       VENUE_BOT.token,

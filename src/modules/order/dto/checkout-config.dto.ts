@@ -9,7 +9,7 @@ export class CheckoutPaymentMethodsDto {
     enum: METHODS,
     isArray: true,
     description:
-      'The methods the venue switched on for delivery (order settings deliveryPayment): cash and card (to the courier) unless only external services deliver; click/payme when online is on and the venue set its keys',
+      'The methods the venue switched on for delivery (order settings deliveryPayment): cash (pay on receipt) unless only external services deliver; click/payme when online is on and the venue set its keys; never card (docs/PAYMENTS.md)',
   })
   delivery: Method[];
   @ApiProperty({

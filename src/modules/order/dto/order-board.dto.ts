@@ -53,6 +53,20 @@ export class BoardItemDto {
   @ApiProperty({ example: 125000 }) total: number;
   @ApiProperty({ example: 'UZS' }) currency: string;
   @ApiProperty({ enum: PAYMENT_METHODS }) paymentMethod: string;
+  @ApiProperty({
+    enum: [
+      'not_required',
+      'pending',
+      'paid',
+      'failed',
+      'cancelled',
+      'refund_pending',
+      'refund_manual',
+      'refunded',
+    ],
+    description: 'Payment status of the order (docs/PAYMENTS.md, section 3)',
+  })
+  paymentStatus: string;
   @ApiProperty({ type: Number, nullable: true, example: 200000 })
   cashChangeFrom: number | null;
   @ApiProperty({ type: BoardCourierDto, nullable: true })
@@ -136,4 +150,10 @@ export class OrderBoardDto {
   @ApiProperty({ type: BoardTodayDto }) today: BoardTodayDto;
   @ApiProperty({ example: 30, description: 'Same as today.completedCount' })
   completedTodayCount: number;
+  @ApiProperty({
+    example: 0,
+    description:
+      'Orders of the venue (or the branch) whose refund waits for a person (paymentStatus refund_manual), any day: the "Нужен возврат" counter; the list is GET /order/refunds?status=refund_manual',
+  })
+  refundsWaitingCount: number;
 }

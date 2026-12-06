@@ -1,4 +1,9 @@
-import { buildClickUrl, buildPaymeUrl, resolveReturnUrl } from './payment-url';
+import {
+  buildClickUrl,
+  buildPaymeUrl,
+  resolveReturnUrl,
+  siteReturnUrl,
+} from './payment-url';
 
 const order = { id: 'ord-1', total: 113000 };
 
@@ -67,5 +72,18 @@ describe('payment urls', () => {
       } as any),
     ).toBe('https://t.me/bot/app?startapp=order_x');
     expect(resolveReturnUrl('x', {} as any)).toBeUndefined();
+  });
+
+  it('siteReturnUrl: the venue site, its own domain first (docs/PAYMENTS.md, F5)', () => {
+    const env = { PLATFORM_DOMAIN: 'xmenu.uz' } as any;
+    expect(
+      siteReturnUrl('o 1', { slug: 'mant', primaryDomain: null }, env),
+    ).toBe('https://mant.xmenu.uz/order/o%201');
+    expect(
+      siteReturnUrl('o1', { slug: 'mant', primaryDomain: 'mant.uz' }, env),
+    ).toBe('https://mant.uz/order/o1');
+    expect(
+      siteReturnUrl('o1', { slug: 'mant', primaryDomain: null }, {} as any),
+    ).toBeUndefined();
   });
 });

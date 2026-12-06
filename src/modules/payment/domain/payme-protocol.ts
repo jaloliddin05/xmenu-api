@@ -23,7 +23,6 @@ export const PAYME_ERROR = {
   CANT_PERFORM: -31008,
   ORDER_NOT_FOUND: -31050,
   ORDER_UNAVAILABLE: -31051,
-  ORDER_HAS_TRANSACTION: -31099,
 } as const;
 
 const MESSAGES: Record<number, { ru: string; uz: string; en: string }> = {
@@ -81,11 +80,6 @@ const MESSAGES: Record<number, { ru: string; uz: string; en: string }> = {
     ru: 'Заказ недоступен для оплаты',
     uz: "Buyurtmani to'lab bo'lmaydi",
     en: 'Order is not payable',
-  },
-  [PAYME_ERROR.ORDER_HAS_TRANSACTION]: {
-    ru: 'По заказу уже есть транзакция',
-    uz: "Buyurtma bo'yicha tranzaksiya mavjud",
-    en: 'Order already has a transaction',
   },
 };
 
@@ -260,11 +254,11 @@ export class PaymeProtocol {
 
     const open = await this.store.findOpenTxByOrder(order.id);
     if (open) {
-      // Boshqa Payme tranzaksiyasi bu buyurtma uchun ochiq. Eskirgan bo'lsa yopamiz.
+      // Another Payme transaction of this order is open; a stale one is closed. Otherwise -31008, as the
+      // sandbox expects for a new transaction while the account waits for payment (docs/PAYMENTS.md, F2)
       if (open.state === 1 && this.expired(open))
         await this.store.cancelTx(open, 4, this.now());
-      else
-        throw new PaymeRpcError(PAYME_ERROR.ORDER_HAS_TRANSACTION, 'order_id');
+      else throw new PaymeRpcError(PAYME_ERROR.CANT_PERFORM);
     }
 
     const tx = await this.store.createTx(

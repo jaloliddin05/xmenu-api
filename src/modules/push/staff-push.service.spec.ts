@@ -101,6 +101,28 @@ describe('StaffPushService.notify', () => {
     });
   });
 
+  it('a refund that waits for a person: by the payment status, each daily reminder once', async () => {
+    const s = setup(
+      orderRow({ status: 'cancelled', payment_status: 'refund_manual' }),
+    );
+    await s.service.notify(ORDER, 'refund_manual', '4-r0');
+    await s.service.notify(ORDER, 'refund_manual', '4-r0');
+    await s.service.notify(ORDER, 'refund_manual', '4-r1');
+    expect(s.queue.enqueue).toHaveBeenCalledTimes(2);
+    expect(s.queue.enqueue.mock.calls[0][0]).toMatchObject({
+      event: 'refund_manual',
+      title: '№1042: нужен возврат 125 000 сум',
+    });
+    const job = JSON.stringify(s.queue.enqueue.mock.calls);
+    for (const leak of Object.values(GUEST)) expect(job).not.toContain(leak);
+
+    const done = setup(
+      orderRow({ status: 'cancelled', payment_status: 'refunded' }),
+    );
+    await done.service.notify(ORDER, 'refund_manual', '5-r2');
+    expect(done.queue.enqueue).not.toHaveBeenCalled();
+  });
+
   it('one event of one order version is sent once', async () => {
     const s = setup();
     await s.service.notify(ORDER, 'new_order', 0);

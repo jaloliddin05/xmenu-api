@@ -17,7 +17,7 @@ export const ORDER_SETTINGS: OrderSettings = {
   minOrderPickup: 0,
   deliveryPriceStep: 100,
   courierMode: 'own',
-  deliveryPayment: { cash: true, card: true, online: false },
+  deliveryPayment: { cash: true, online: false },
   acceptanceTimeoutSeconds: 300,
   paymentTimeoutSeconds: 900,
   maxActiveOrders: 5,
@@ -49,6 +49,8 @@ export async function setup() {
     say: jest.fn(async () => undefined),
   };
   const queues = {
+    enabled: true,
+    enqueueRefund: jest.fn(async () => true),
     enqueueCourierCard: jest.fn(async () => undefined),
     resetDeliveryTimers: jest.fn(async (..._a: unknown[]) => undefined),
   };

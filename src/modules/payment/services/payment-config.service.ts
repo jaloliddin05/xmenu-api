@@ -42,24 +42,36 @@ export class PaymentConfigService {
     }
   }
 
-  async getClick(organizationId: string): Promise<ClickConfig | null> {
-    return this.get<ClickConfig>(organizationId, 'click');
+  /**
+   * `disabledToo`: refunds of payments taken while the provider was on use its keys after it was switched off
+   * (docs/PAYMENTS.md, 4.2 p. 7); payments and webhooks never do.
+   */
+  async getClick(
+    organizationId: string,
+    opts: { disabledToo?: boolean } = {},
+  ): Promise<ClickConfig | null> {
+    return this.get<ClickConfig>(organizationId, 'click', opts.disabledToo);
   }
 
-  async getPayme(organizationId: string): Promise<PaymeConfig | null> {
-    return this.get<PaymeConfig>(organizationId, 'payme');
+  /** `disabledToo`: Payme's cancel and check of a payment taken while it was on (4.2 p. 7, the same rule as Click) */
+  async getPayme(
+    organizationId: string,
+    opts: { disabledToo?: boolean } = {},
+  ): Promise<PaymeConfig | null> {
+    return this.get<PaymeConfig>(organizationId, 'payme', opts.disabledToo);
   }
 
   private async get<T>(
     organizationId: string,
     provider: OnlineProvider,
+    disabledToo = false,
   ): Promise<T | null> {
     const row = await this.prisma.organization_payment_provider.findUnique({
       where: {
         organization_id_provider: { organization_id: organizationId, provider },
       },
     });
-    if (!row || !row.is_enabled) return null;
+    if (!row || (!row.is_enabled && !disabledToo)) return null;
     return decryptConfig<T>(row.config_encrypted, this.key);
   }
 

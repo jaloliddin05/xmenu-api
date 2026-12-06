@@ -13,7 +13,6 @@ model organization_order_settings {
   // Payment methods offered at delivery (docs/DELIVERY.md): cash, a card to the courier, online. Cash and card
   // need own couriers; online needs a connected provider (order/domain/delivery-payment.ts)
   delivery_pay_cash    Boolean
-  delivery_pay_card    Boolean
   delivery_pay_online  Boolean
 
   // Restoran buyurtmani qabul qilmasa — shu vaqtdan keyin avtomatik bekor (soniya)

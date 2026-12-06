@@ -53,6 +53,7 @@ export class OrderBoardService {
       placedToday,
       completedToday,
       finishedToday,
+      refundsWaiting,
     ] = await Promise.all([
       this.settings.get(organizationId),
       posReminders(this.prisma, organizationId),
@@ -70,6 +71,7 @@ export class OrderBoardService {
           total: true,
           currency: true,
           payment_method: true,
+          payment_status: true,
           cash_change_from: true,
           courier_id: true,
           accepted_at: true,
@@ -100,6 +102,10 @@ export class OrderBoardService {
       }),
       this.prisma.customer_order.count({
         where: { ...scope, ...finishedSinceWhere(dayStart) },
+      }),
+      // Refunds that wait for a person, any day (the "Нужен возврат" counter, docs/PAYMENTS.md 4.5)
+      this.prisma.customer_order.count({
+        where: { ...scope, payment_status: 'refund_manual' },
       }),
     ]);
 
@@ -145,6 +151,7 @@ export class OrderBoardService {
           total: o.total,
           currency: o.currency,
           paymentMethod: o.payment_method,
+          paymentStatus: o.payment_status,
           cashChangeFrom: o.cash_change_from,
           courier: o.courier,
           // iiko leads its kitchen steps: the board offers them only as a manual mark (override)
@@ -188,6 +195,7 @@ export class OrderBoardService {
         finishedCount: finishedToday,
       },
       completedTodayCount: completedCount,
+      refundsWaitingCount: refundsWaiting,
     };
   }
 }

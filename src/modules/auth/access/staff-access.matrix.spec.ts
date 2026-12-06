@@ -112,6 +112,7 @@ const EXPECTED: Record<string, string> = {
   'GET /order-settings': 'venue',
   'PUT /order-settings': 'venue',
   'GET /order/board': 'orders',
+  'GET /order/refunds': 'orders',
   'GET /order/:id': 'orders',
   'POST /order/:id/accept': 'orders',
   'POST /order/:id/advance': 'orders',
@@ -119,6 +120,7 @@ const EXPECTED: Record<string, string> = {
   'PUT /order/:id/courier': 'orders',
   'POST /order/:id/external': 'orders',
   'POST /order/:id/external-payment': 'orders',
+  'POST /order/:id/refund/manual': 'orders',
   'POST /order/:id/reject': 'orders',
   'POST /order/:id/status': 'orders',
   'GET /orders': 'public',
@@ -210,9 +212,11 @@ const STEP_UP_EXPECTED: Record<string, string> = {
   'PUT /integrations/iiko/key': 'iiko_key_changed',
   'DELETE /organization/:id': 'organization_deleted',
   'PUT /payment-provider/:provider': 'payment_keys_changed',
+  'POST /payment-provider/:provider/disable': 'payment_keys_changed',
   'DELETE /telegram-bot': 'telegram_bot_removed',
   'PUT /telegram-bot': 'telegram_bot_changed',
   'DELETE /user/:id': 'account_deleted',
+  'POST /order/:id/refund/manual': 'refund_marked_manual',
 };
 
 const key = (r: RouteInfo) => `${r.method} ${r.path}`;
