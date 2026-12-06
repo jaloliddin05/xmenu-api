@@ -85,7 +85,8 @@ export interface TransitionInput {
   settledWith?: 'cash' | 'card';
   /**
    * cancelled by the restaurant after accepting a paid order: false keeps the payment paid (the money was not
-   * returned through Xmenu). Ignored before accepting: a paid order cancelled then is always refunded
+   * returned through Xmenu). Ignored before accepting: a paid order cancelled then is always refunded.
+   * returned_to_restaurant of a paid order: true returns the money the same way as a cancel (by default it is kept)
    */
   refund?: boolean;
   /** handed_to_external: the service and what the venue paid it */
@@ -139,6 +140,18 @@ export function refundOnCancel(
     from !== 'pending_acceptance'
   )
     return 'none';
+  return order.payment_method === 'payme' ? 'manual' : 'provider';
+}
+
+/**
+ * The money of a paid order that came back to the restaurant (docs/PAYMENTS.md, 4.1): kept unless the restaurant
+ * asks for a refund, which then goes the way of a cancel.
+ */
+export function refundOnReturn(
+  order: Pick<customer_order, 'payment_method'>,
+  input: Pick<TransitionInput, 'refund'>,
+): 'provider' | 'manual' | 'none' {
+  if (input.refund !== true) return 'none';
   return order.payment_method === 'payme' ? 'manual' : 'provider';
 }
 
@@ -313,6 +326,10 @@ export class OrderTransitionService {
       case 'on_the_way':
         data.picked_up_at = now;
         break;
+      case 'returned_to_restaurant':
+        if (order.payment_status === 'paid')
+          this.startRefund(refundOnReturn(order, input), data, effects, now);
+        break;
       case 'handed_to_external':
         // Only instead of an own courier (docs/DELIVERY.md, "Передача внешней службе")
         if (order.courier_id) throw new AppException('order_courier_assigned');
@@ -377,20 +394,14 @@ export class OrderTransitionService {
         data.cancel_reason = input.reason ?? null;
         data.cancelled_at = now;
         data.payment_expires_at = null;
-        if (order.payment_status === 'paid') {
-          const refund = refundOnCancel(order, from, input);
-          if (refund === 'manual') {
-            // Payme has no refund API: the venue cancels the payment in its cabinet, Payme then calls
-            // CancelTransaction (docs/PAYMENTS.md, 4.3)
-            data.payment_status = 'refund_manual';
-            data.refund_manual_reason = 'payme_cabinet';
-            effects.push({ type: 'refund_manual' });
-          } else if (refund === 'provider') {
-            // Click returns the money by itself (the refunds queue, docs/PAYMENTS.md, 4.2)
-            data.payment_status = 'refund_pending';
-            effects.push({ type: 'refund' });
-          }
-        } else if (order.payment_status === 'pending') {
+        if (order.payment_status === 'paid')
+          this.startRefund(
+            refundOnCancel(order, from, input),
+            data,
+            effects,
+            now,
+          );
+        else if (order.payment_status === 'pending') {
           data.payment_status = 'cancelled';
         }
         // Changing an order already in iiko is out of the MVP: the operator cancels it there by hand
@@ -434,6 +445,34 @@ export class OrderTransitionService {
       where: { id: order.id },
     });
     return { order: fresh, from, effects };
+  }
+
+  /** Puts the payment of a paid order on its way back (docs/PAYMENTS.md, 4.2 and 4.3); 'none' keeps it paid. */
+  private startRefund(
+    refund: 'provider' | 'manual' | 'none',
+    data: Prisma.customer_orderUncheckedUpdateManyInput,
+    effects: Effect[],
+    now: Date,
+  ) {
+    if (refund === 'manual') {
+      // Payme has no refund API: the venue cancels the payment in its cabinet, Payme then calls
+      // CancelTransaction (docs/PAYMENTS.md, 4.3)
+      data.payment_status = 'refund_manual';
+      data.refund_manual_reason = 'payme_cabinet';
+      effects.push({ type: 'refund_manual' });
+    } else if (refund === 'provider' && !this.queues.enabled) {
+      // No queue will run the Click refund (ORDER_QUEUES=off): a person returns the money
+      data.payment_status = 'refund_manual';
+      data.refund_manual_reason = 'retries_exhausted';
+      effects.push({ type: 'refund_manual' });
+    } else if (refund === 'provider') {
+      // Click returns the money by itself (the refunds queue, docs/PAYMENTS.md, 4.2); the sweeper watches the
+      // moment it was asked for
+      data.payment_status = 'refund_pending';
+      data.refund_requested_at = now;
+      data.refund_requeued_at = null;
+      effects.push({ type: 'refund' });
+    }
   }
 
   /**

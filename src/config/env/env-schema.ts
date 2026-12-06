@@ -154,11 +154,15 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   // Refund timings, shortened only by the e2e stack: order-queue.service.ts (refundRetryDelaysMs)
   str('REFUND_RETRY_DELAYS_SECONDS'),
   int('REFUND_REMINDER_SECONDS'),
+  int('REFUND_SWEEP_SECONDS'),
+  int('REFUND_STALE_SECONDS'),
   int('APPLICATION_RETENTION_DAYS'),
   // Payments
   { name: 'PAYMENT_CONFIG_KEY', kind: 'key32', required: 'production' },
   url('MINIAPP_RETURN_URL'),
   url('MINIAPP_URL'),
+  // Payme Business cabinet for the "refund waits for a person" message (empty = no link; docs/PAYMENTS.md, 4.3)
+  url('PAYME_CABINET_URL', { httpsInProduction: true }),
   // format and production rule (the official host only): clickApiEnvIssues
   str('CLICK_MERCHANT_API_BASE_URL'),
   // POS (iiko): one integrator application for the whole platform

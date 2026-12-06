@@ -270,6 +270,58 @@ describe('money of the operator actions (docs/PAYMENTS.md)', () => {
       payment_status: 'paid',
     });
   });
+
+  it('a paid delivery returned to the restaurant needs a reason; refund true sends the money back (4.1)', async () => {
+    const kept = await s.venue.order({
+      status: 'problem_at_door',
+      fulfillment: 'delivery',
+      payment_method: 'click',
+      payment_status: 'paid',
+    });
+    const back = (id: string, extra: object) =>
+      staff.perform(
+        s.venue.org.id,
+        id,
+        { type: 'set', status: 'returned_to_restaurant', ...extra },
+        STAFF,
+      );
+    expect(await conflictOf(back(kept.id, {}))).toMatchObject({
+      code: 'validation_error',
+    });
+    expect(s.order(kept.id).status).toBe('problem_at_door');
+
+    await back(kept.id, { reason: 'no answer' });
+    expect(s.order(kept.id)).toMatchObject({
+      status: 'returned_to_restaurant',
+      payment_status: 'paid',
+    });
+
+    const refunded = await s.venue.order({
+      status: 'problem_at_door',
+      fulfillment: 'delivery',
+      payment_method: 'click',
+      payment_status: 'paid',
+    });
+    await back(refunded.id, { reason: 'refused', refund: true });
+    expect(s.order(refunded.id)).toMatchObject({
+      status: 'returned_to_restaurant',
+      payment_status: 'refund_pending',
+    });
+  });
+
+  it('a cash delivery returns without a reason, as before', async () => {
+    const order = await s.venue.order({
+      status: 'problem_at_door',
+      fulfillment: 'delivery',
+    });
+    await staff.perform(
+      s.venue.org.id,
+      order.id,
+      { type: 'set', status: 'returned_to_restaurant' },
+      STAFF,
+    );
+    expect(s.order(order.id).status).toBe('returned_to_restaurant');
+  });
 });
 
 describe('mergeStepEffects', () => {

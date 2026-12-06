@@ -196,6 +196,7 @@ production `/docs` открыт только при `SWAGGER_ENABLED=true`, по
   | Маршрут | Событие в `staff_auth_event` |
   |---|---|
   | `PUT /payment-provider/{provider}` | `staff_payment_keys_changed` (`meta.provider`) |
+  | `POST /payment-provider/{provider}/disable` | `staff_payment_keys_changed` (`meta.provider`) |
   | `PUT /telegram-bot` | `staff_telegram_bot_changed` |
   | `DELETE /telegram-bot` | `staff_telegram_bot_removed` |
   | `PUT /integrations/iiko/key` | `staff_iiko_key_changed` |
@@ -206,7 +207,7 @@ production `/docs` открыт только при `SWAGGER_ENABLED=true`, по
 - После успешного ответа: строка в `staff_auth_event` (`meta: { action, provider? }`, значений ключей и токенов нет) и
   SMS владельцу нет (DevSMS шлёт только коды). Неуспешное действие не записывается. Списка этих событий в API нет
   (только журнал в БД).
-- Смены телефона владельца в API нет; `POST /payment-provider/{provider}/disable` (ключи остаются) step-up не требует.
+- Смены телефона владельца в API нет.
 
 `user` в ответах `login` и `check-code` (и `GET /user/me`): `id, phone, email, first_name, last_name, url, isActive,
 created_at, avatar_id` и `organization { id, name, slug, type, is_active, logo { id, url }, banner { id, url },
@@ -424,7 +425,7 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | POST | `/organization/check-slug` | `venue` |  |  | ✓ | — |
 | GET | `/payment-provider` | `venue` |  |  | ✓ | — |
 | PUT | `/payment-provider/{provider}` | `venue` |  | step-up | ✓ | — |
-| POST | `/payment-provider/{provider}/disable` | `venue` |  |  | ✓ | — |
+| POST | `/payment-provider/{provider}/disable` | `venue` |  | step-up | ✓ | — |
 | GET | `/product` | `menu.read` |  |  | ✓ | ✓ |
 | POST | `/product` | `venue` |  |  | ✓ | — |
 | DELETE | `/product/{id}` | `venue` |  |  | ✓ | — |
@@ -778,13 +779,15 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 
 **Статусы оплаты** (`paymentStatus`): `not_required`, `pending`, `paid`, `failed`, `cancelled`, `refund_pending`,
 `refund_manual`, `refunded`. Ответ персоналу (`GET /order/{id}`, `GET /order`) несёт настоящий статус и
-`refund { manualReason, source, refundedAt, refundedByStaffId, note }`:
+`refund { manualReason, source, refundedAt, refundedByStaffId, note, providerConfirmedAt }`:
 
 - `refund_manual` — деньги не вернулись сами, нужен человек; `refund.manualReason`: `payme_cabinet` (Payme: возврат
   только из кабинета Payme Business), `provider_rejected` (Click отказал по условиям), `retries_exhausted` (Click не
   ответил за все повторы), `provider_unknown` (нечего вызывать: нет ключей или id платежа);
 - `refunded` — `refund.source`: `provider` (reversal Click, `CancelTransaction` Payme) или `manual` (отметил
-  сотрудник: `refundedByStaffId`, `note` до 200 символов, без данных гостя), `refundedAt`.
+  сотрудник: `refundedByStaffId`, `note` до 200 символов, без данных гостя), `refundedAt`;
+- `refund.providerConfirmedAt` — Payme подтвердил возврат (`CancelTransaction`); у возврата, отмеченного вручную
+  раньше, ручные поля при этом не меняются.
 
 Гость (`GET /orders/{id}`) видит `refund_manual` как `refund_pending` («возвращаем») и `refundedAt` у `refunded`.
 Доска (`GET /order/board`) отдаёт `paymentStatus` у каждого заказа и `refundsWaitingCount` (сколько заказов
@@ -798,7 +801,13 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 | после принятия | `reason` обязателен (без него `400 validation_error`, поле `reason`, код `required`); `refund` (по умолчанию `true`) | `refund: false` → остаётся `paid` («деньги не возвращались») |
 | `completed` | — | возврат через Xmenu невозможен |
 
+**Возврат в ресторан** (`POST /order/{id}/status { status: "returned_to_restaurant", reason?, refund? }`, доставка из
+`problem_at_door`). У оплаченного онлайн заказа (`paymentStatus: paid`) `reason` обязателен (без него `400
+validation_error`, поле `reason`, код `required`), `refund` по умолчанию `false`: оплата остаётся `paid` («деньги не
+возвращались»). `refund: true` возвращает деньги тем же путём, что отмена. Причина пишется в журнал (`note`).
+
 Возврат Click → `refund_pending` и задание очереди `order-refunds`; Payme → сразу `refund_manual` / `payme_cabinet`.
+Без очередей (`ORDER_QUEUES=off`) возврат Click сразу `refund_manual` / `retries_exhausted`: задание некому выполнить.
 
 **Click** (задание `order-refunds`): платёж прошлого месяца (по времени оплаты, Asia/Tashkent; 1-го числа прошлый месяц
 ещё можно) → сразу `refund_manual` / `provider_rejected`, без вызова. Иначе `GET
@@ -807,8 +816,16 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 `DELETE …/payment/reversal/…`: `error_code: 0` → `refunded` / `provider`; код из `CLICK_TERMS_REJECTION_CODES` (пока
 пуст: коды Click неизвестны) → `refund_manual` / `provider_rejected`; сеть, таймаут, HTTP-ошибка, неизвестный код →
 временная ошибка, ответ целиком в лог (без заголовка `Auth`), повтор. Повторов 4 (через 2, 5, 10 и 13 минут, ~30 минут),
-после последнего `refund_manual` / `retries_exhausted`. Код: `payment/domain/click-refund.ts`,
-`payment/services/refund.processor.ts`.
+после последнего `refund_manual` / `retries_exhausted`. Любое исключение на последней попытке (ключи не
+расшифровались, база) и задание, упавшее мимо обработчика (зависшее, stalled), тоже ведут в `refund_manual` /
+`retries_exhausted`. Ключи берутся и у выключенного провайдера (`is_enabled = false`): возврат платежа, принятого до
+выключения. Код: `payment/domain/click-refund.ts`, `payment/services/refund.processor.ts`.
+
+**Подметальщик** (повторяющееся задание `sweep` очереди `order-refunds`, раз в 15 минут, `REFUND_SWEEP_SECONDS`):
+`refund_pending` старше 45 минут (`refund_requested_at`, `REFUND_STALE_SECONDS`) без живого задания `refund-<orderId>`
+ставится заново один раз (отметка `refund_requeued_at`), второй раз уходит в `refund_manual` / `retries_exhausted` с
+тревогой. Так закрывается задание, потерянное при недоступном Redis в момент отмены (сбой постановки пишется в лог
+как `error`). Без очередей при старте процесса все `refund_pending` уходят в `refund_manual`.
 
 **Payme** (`CancelTransaction`, `payment/stores/prisma-payme.store.ts`). API возврата у мерчанта нет: заведение
 отменяет платёж в кабинете Payme Business, Payme вызывает наш `CancelTransaction`:
@@ -816,9 +833,13 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 | Транзакция | Заказ | Ответ |
 |---|---|---|
 | `state 1` | любой | `-1`, заказ из `awaiting_payment` в `payment_failed` |
-| `state 2` | отменён в Xmenu (или иной конечный, кроме `completed`) | `-2`, оплата `refunded` / `provider` |
-| `state 2` | ещё не выдан (`pending_acceptance` … `problem_at_door`) | `-2`, заказ отменяется (исполнитель `payment`, причина `payment_refunded`), оплата `refunded` / `provider`, в чат филиала тревога «Payme вернул деньги, заказ отменён» |
-| `state 2` | `completed` | `-31007` |
+| `state 2` | отменён в Xmenu, `returned_to_restaurant` | `-2`, оплата `refunded` / `provider`, `providerConfirmedAt`, гостю Mini App «возвращены» |
+| `state 2` | ещё не выдан (`pending_acceptance` … `problem_at_door`) | `-2`, заказ отменяется (исполнитель `payment`, причина `payment_refunded`), оплата `refunded` / `provider`, в чат филиала тревога «Payme вернул деньги, заказ отменён», гостю «возвращены» |
+| `state 2` | оплата уже `refunded` (отмечено вручную раньше) | `-2`, ручные поля не меняются, ставится только `providerConfirmedAt` |
+| `state 2` | `completed`, `handed_to_external` | `-31007`; статус перепроверяется под блокировкой заказа |
+
+Выключенный Payme (`is_enabled = false`) по-прежнему принимает `CancelTransaction` и `CheckTransaction` своими
+ключами: это отмена и проверка уже принятых платежей; остальные методы отвечают как при неверном пароле.
 
 Второй `CreateTransaction` по заказу с открытой транзакцией → `-31008` (страница песочницы Payme). Повтор оплаты
 (`POST /orders/{id}/payment/retry`) закрывает открытую транзакцию прошлой попытки у себя: `state -1`, `reason 4`;
@@ -834,8 +855,14 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 **Уведомления** о `refund_manual` (без данных гостя: номер заказа и сумма): в чат филиала заказа (платформенный бот,
 что делать простыми словами) и web push (`event: refund_manual`, «№N: нужен возврат S»); повтор раз в сутки, пока
 оплата в `refund_manual` (одно отложенное задание `reminder` в очереди `order-refunds`, оно перечитывает статус и
-ставит следующее); копия в ops-чат платформы при `retries_exhausted`. Гостю о возврате: бот заведения (Mini App) и
-таймлайн заказа (сайт).
+ставит следующее); копия в ops-чат платформы при `retries_exhausted`. У `payme_cabinet` в чате ссылка на кабинет
+Payme Business, только если задан `PAYME_CABINET_URL`.
+
+Гостю о возврате: бот заведения (Mini App) и таймлайн заказа (сайт). В боте: сообщение об отмене (и о возврате в
+ресторан с возвратом денег) при `refund_pending`, `refund_manual` и `refunded` добавляет «Возвращаем {сумма} на карту, с
+которой вы платили. Срок зачисления зависит от банка карты»; при переходе в `refunded` любым путём (Click, Payme
+`CancelTransaction`, ручная отметка) — «Заказ №N: {сумма} возвращены на карту {время}. Если деньги не пришли,
+обратитесь в банк карты» (время по Ташкенту).
 
 **Адрес возврата после оплаты** (`return_url` Click, `c=` Payme) по каналу заказа: сайт → `https://<основной домен
 заведения или {slug}.{PLATFORM_DOMAIN}>/order/{id}`; Mini App (и сайт без `PLATFORM_DOMAIN`) →

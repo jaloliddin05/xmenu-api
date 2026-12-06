@@ -1,6 +1,7 @@
 import {
   OrderTransitionService,
   refundOnCancel,
+  refundOnReturn,
   settledWith,
 } from './order-transition.service';
 
@@ -8,7 +9,7 @@ import {
  * Money in the order transitions (docs/PAYMENTS.md): how a cash order was settled on completed, what a cancel
  * does with a paid order, and the open Payme transaction closed on a new payment attempt (F1).
  */
-function setup(order: Record<string, unknown>) {
+function setup(order: Record<string, unknown>, queuesEnabled = true) {
   const row: Record<string, any> = {
     id: 'o1',
     organization_id: 'org',
@@ -44,7 +45,7 @@ function setup(order: Record<string, unknown>) {
     {} as any,
     {} as any,
     {} as any,
-    {} as any,
+    { enabled: queuesEnabled } as any,
     {} as any,
     {} as any,
   );
@@ -159,8 +160,34 @@ describe('cancelling a paid order (docs/PAYMENTS.md, 4.1)', () => {
       to: 'cancelled',
       actor: 'system',
     });
-    expect(s.data().payment_status).toBe('refund_pending');
+    expect(s.data()).toMatchObject({
+      payment_status: 'refund_pending',
+      refund_requested_at: expect.any(Date),
+      refund_requeued_at: null,
+    });
     expect(r.effects.map((e) => e.type)).toContain('refund');
+  });
+
+  it('Click without queues (ORDER_QUEUES=off): nothing would run the refund, a person returns it at once', async () => {
+    const s = setup(
+      {
+        status: 'pending_acceptance',
+        payment_status: 'paid',
+        payment_method: 'click',
+      },
+      false,
+    );
+    const r = await s.service.transitionInTx(s.tx as any, {
+      orderId: 'o1',
+      to: 'cancelled',
+      actor: 'system',
+    });
+    expect(s.data()).toMatchObject({
+      payment_status: 'refund_manual',
+      refund_manual_reason: 'retries_exhausted',
+    });
+    expect(r.effects.map((e) => e.type)).toContain('refund_manual');
+    expect(r.effects.map((e) => e.type)).not.toContain('refund');
   });
 
   it('refund: false after accepting keeps the payment paid', async () => {
@@ -178,6 +205,69 @@ describe('cancelling a paid order (docs/PAYMENTS.md, 4.1)', () => {
     });
     expect(s.data()).not.toHaveProperty('payment_status');
     expect(r.effects.map((e) => e.type)).not.toContain('refund');
+  });
+});
+
+describe('a paid order returned to the restaurant (docs/PAYMENTS.md, 4.1)', () => {
+  it.each([
+    ['click', undefined, 'none'],
+    ['click', false, 'none'],
+    ['click', true, 'provider'],
+    ['payme', true, 'manual'],
+  ] as const)('%s, refund %p → %s', (method, refund, expected) => {
+    expect(refundOnReturn({ payment_method: method }, { refund })).toBe(
+      expected,
+    );
+  });
+
+  const atDoor = (method: string) =>
+    setup({
+      status: 'problem_at_door',
+      fulfillment: 'delivery',
+      payment_status: 'paid',
+      payment_method: method,
+    });
+
+  it('by default the payment stays paid, no refund job', async () => {
+    const s = atDoor('click');
+    const r = await s.service.transitionInTx(s.tx as any, {
+      orderId: 'o1',
+      to: 'returned_to_restaurant',
+      actor: 'restaurant',
+      reason: 'no answer',
+    });
+    expect(s.data()).not.toHaveProperty('payment_status');
+    expect(r.effects.map((e) => e.type)).not.toContain('refund');
+  });
+
+  it('refund: true goes the way of a cancel: Click refund_pending and the job, Payme refund_manual', async () => {
+    const click = atDoor('click');
+    const r = await click.service.transitionInTx(click.tx as any, {
+      orderId: 'o1',
+      to: 'returned_to_restaurant',
+      actor: 'restaurant',
+      reason: 'refused',
+      refund: true,
+    });
+    expect(click.data().payment_status).toBe('refund_pending');
+    expect(r.effects.map((e) => e.type)).toContain('refund');
+    // the reason goes to the history
+    expect(click.tx.order_status_event.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ note: 'refused' }),
+    });
+
+    const payme = atDoor('payme');
+    await payme.service.transitionInTx(payme.tx as any, {
+      orderId: 'o1',
+      to: 'returned_to_restaurant',
+      actor: 'restaurant',
+      reason: 'refused',
+      refund: true,
+    });
+    expect(payme.data()).toMatchObject({
+      payment_status: 'refund_manual',
+      refund_manual_reason: 'payme_cabinet',
+    });
   });
 });
 

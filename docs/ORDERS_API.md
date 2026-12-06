@@ -253,7 +253,7 @@ external`, `click`/`payme` при включённом онлайне и клю�
 | GET | `/order/refunds?status=refund_manual` | «Нужен возврат»: заказы, возврат которых ждёт человека |
 | POST | `/order/:id/refund/manual` `{note?}` | step-up; деньги возвращены вручную: `refund_manual` → `refunded` |
 | POST | `/order/:id/advance` `{expectedStatus?, override?, settledWith?}` | следующий этап по типу заказа; доставка: `accepted` → `ready` (с очередью кухни `accepted` → `preparing` → `ready`), дальше двигает курьер; заказ под iiko без `override` → `409 pos_status_managed` (`API.md`, «Доска заказов») |
-| POST | `/order/:id/status` `{status, expectedStatus?, override?, settledWith?}` | `accepted`, `preparing`, `ready`, `completed` (самовывоз), `returned_to_restaurant` (решение по проблеме у двери), если машина состояний разрешает; самовывоз `ready` из `accepted` проходит `preparing` в той же транзакции (два шага в журнале) |
+| POST | `/order/:id/status` `{status, expectedStatus?, override?, settledWith?, reason?, refund?}` | `accepted`, `preparing`, `ready`, `completed` (самовывоз), `returned_to_restaurant` (решение по проблеме у двери; у оплаченного онлайн `reason` обязателен, `refund: true` возвращает деньги, по умолчанию остаются `paid`), если машина состояний разрешает; самовывоз `ready` из `accepted` проходит `preparing` в той же транзакции (два шага в журнале) |
 | PUT | `/order/:id/courier` `{courierId}` | назначить или переназначить курьера на смене до «Забрал» (`docs/API.md`, «Курьеры») |
 | DELETE | `/order/:id/courier` | снять курьера до «Забрал» |
 | GET/PUT | `/order-settings` | минимум самовывоза, шаг округления цены доставки, способ доставки, таймауты, напоминания доставки, ставка курьерам |

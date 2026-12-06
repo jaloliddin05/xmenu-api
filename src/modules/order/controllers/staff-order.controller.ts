@@ -259,7 +259,13 @@ export class StaffOrderController {
     return this.staff.act(
       requireStaffOrganizationId(req),
       id,
-      { type: 'set', status: dto.status, settledWith: dto.settledWith },
+      {
+        type: 'set',
+        status: dto.status,
+        settledWith: dto.settledWith,
+        refund: dto.refund,
+        reason: dto.reason,
+      },
       req.user.id,
       dto.expectedStatus,
       dto.override,

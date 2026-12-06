@@ -85,13 +85,23 @@ describe('Payment providers: the last payment method at delivery stays (W13F-04)
   const disable = (provider: string) =>
     request(app.getHttpServer())
       .post(`/payment-provider/${provider}/disable`)
-      .set('Authorization', owner);
+      .set('Authorization', owner)
+      .set('X-Step-Up-Token', stepUpToken('owner'));
   const upsert = (provider: string, body: object) =>
     request(app.getHttpServer())
       .put(`/payment-provider/${provider}`)
       .set('Authorization', owner)
       .set('X-Step-Up-Token', stepUpToken('owner'))
       .send(body);
+
+  it('disabling a provider without a fresh password is 403 step_up_required on the server (docs/PAYMENTS.md, 6)', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/payment-provider/click/disable')
+      .set('Authorization', owner)
+      .expect(403);
+    expect(res.body.code).toBe('step_up_required');
+    expect(providers.get('click')).toBe(true);
+  });
 
   it('online is the only method: disabling its provider is 409, the provider stays on, nothing is revalidated', async () => {
     const res = await disable('click').expect(409);

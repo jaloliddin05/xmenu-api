@@ -336,6 +336,14 @@ export class OrderRefundDto {
     description: 'manual: the note of the staff member',
   })
   note: string | null;
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'Payme confirmed the refund (CancelTransaction): the moment it did. For a refund marked by hand first, the manual fields stay as they were (docs/PAYMENTS.md, 4.3)',
+  })
+  providerConfirmedAt: string | null;
 }
 
 /** GET /order/refunds: one order whose refund waits for a person (no guest data) */

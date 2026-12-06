@@ -12,7 +12,9 @@ import { Job, Worker } from 'bullmq';
 import { bullConnection } from 'src/infra/redis/bull-connection';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import {
+  OrderQueueService,
   REFUND_QUEUE,
+  REFUND_STALE_MS,
   RefundJob,
   refundBackoff,
 } from 'src/modules/order/queue/order-queue.service';
@@ -49,7 +51,11 @@ type Outcome =
  *  3. DELETE reversal: done → refunded; refused on Click's terms → refund_manual / provider_rejected at once.
  *  4. Network errors, 5xx, unknown codes: retried 4 times over ~30 minutes (REFUND_RETRY_DELAYS_MS), then
  *     refund_manual / retries_exhausted.
- * The queue also carries the daily reminders of refunds that wait for a person (job name `reminder`).
+ *  5. Any exception on the last attempt (keys that do not decrypt, the database) and a job that failed outside the
+ *     handler (stalled) → refund_manual / retries_exhausted, never a job left in `failed` (4.2 p. 6).
+ * The queue also carries the daily reminders of refunds that wait for a person (job name `reminder`) and the
+ * sweeper (job name `sweep`, every REFUND_SWEEP_MS; 4.2 p. 8). Without queues (ORDER_QUEUES=off) a refund goes
+ * to a person at once (OrderTransitionService), and the start of the process hands over what was left pending.
  */
 @Injectable()
 export class RefundProcessor implements OnModuleInit, OnModuleDestroy {
@@ -61,6 +67,7 @@ export class RefundProcessor implements OnModuleInit, OnModuleDestroy {
     private readonly configs: PaymentConfigService,
     private readonly alerts: RefundAlertService,
     private readonly guest: CustomerNotifierService,
+    private readonly queues: OrderQueueService,
     @Optional() private readonly live?: LiveOrderNotifier,
   ) {}
 
@@ -69,8 +76,14 @@ export class RefundProcessor implements OnModuleInit, OnModuleDestroy {
     return new Date();
   }
 
-  onModuleInit() {
-    if (process.env.ORDER_QUEUES === 'off') return;
+  async onModuleInit() {
+    if (process.env.ORDER_QUEUES === 'off') {
+      // No queue will ever run them: every refund still pending goes to a person
+      await this.sweep(this.now(), true).catch((e) =>
+        this.logger.error(`Refund sweep on start failed: ${errorMessage(e)}`),
+      );
+      return;
+    }
     this.worker = new Worker<RefundJob>(
       REFUND_QUEUE,
       (job) => this.process(job),
@@ -83,11 +96,32 @@ export class RefundProcessor implements OnModuleInit, OnModuleDestroy {
         },
       },
     );
-    this.worker.on('failed', (job: Job<RefundJob> | undefined, err: Error) =>
-      this.logger.warn(
-        `Refund job ${job?.name} ${job?.data?.orderId} failed (${job?.attemptsMade}): ${errorMessage(err)}`,
-      ),
+    this.worker.on(
+      'failed',
+      (job: Job<RefundJob> | undefined, err: Error) =>
+        void this.onFailed(job, err),
     );
+    await this.queues.scheduleRefundSweep();
+  }
+
+  /**
+   * A failed attempt. The last one (the handler gave up, or BullMQ failed a stalled job without calling it) leaves
+   * the refund to a person; the handler's own last attempt has done that already, the conditional write makes the
+   * second call a no-op.
+   */
+  private async onFailed(job: Job<RefundJob> | undefined, err: Error) {
+    this.logger.warn(
+      `Refund job ${job?.name} ${job?.data?.orderId} failed (${job?.attemptsMade}): ${errorMessage(err)}`,
+    );
+    if (job?.name !== 'refund' || !job.data?.orderId) return;
+    if (job.attemptsMade < (job.opts.attempts ?? 1)) return;
+    try {
+      await this.leaveToPerson(job.data.orderId, 'retries_exhausted');
+    } catch (e) {
+      this.logger.error(
+        `Order ${job.data.orderId}: refund left pending after the last attempt (${errorMessage(e)}); the sweeper takes it`,
+      );
+    }
   }
 
   async onModuleDestroy() {
@@ -97,7 +131,96 @@ export class RefundProcessor implements OnModuleInit, OnModuleDestroy {
   async process(job: Job<RefundJob>): Promise<void> {
     if (job.name === 'reminder')
       return this.alerts.refundManual(job.data.orderId, job.data.reminder ?? 1);
+    if (job.name === 'sweep') return void (await this.sweep(this.now()));
 
+    try {
+      await this.refundOrder(job);
+    } catch (e) {
+      const last = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+      if (!last) throw e;
+      this.logger.error(
+        `Order ${job.data.orderId}: refund failed on the last attempt (${errorMessage(e)}), left to a person`,
+      );
+      // May throw too (the database is down): the job fails, onFailed and then the sweeper try again
+      await this.leaveToPerson(job.data.orderId, 'retries_exhausted');
+    }
+  }
+
+  /**
+   * refund_pending orders older than REFUND_STALE_MS whose job is gone (lost with Redis, failed): queued again once
+   * (refund_requeued_at), the second time left to a person. `all` (no queues): every pending refund to a person.
+   */
+  async sweep(now: Date, all = false): Promise<number> {
+    const noQueues = process.env.ORDER_QUEUES === 'off';
+    const stale = await this.prisma.customer_order.findMany({
+      where: {
+        payment_status: 'refund_pending',
+        ...(all
+          ? {}
+          : {
+              OR: [
+                { refund_requested_at: null },
+                {
+                  refund_requested_at: {
+                    lt: new Date(now.getTime() - REFUND_STALE_MS),
+                  },
+                },
+              ],
+            }),
+      },
+      select: { id: true, refund_requeued_at: true },
+      take: 200,
+    });
+    let handed = 0;
+    for (const order of stale) {
+      try {
+        if (!noQueues && (await this.queues.refundJobLive(order.id))) continue;
+        if (!noQueues && !order.refund_requeued_at) {
+          const marked = await this.prisma.customer_order.updateMany({
+            where: {
+              id: order.id,
+              payment_status: 'refund_pending',
+              refund_requeued_at: null,
+            },
+            data: { refund_requeued_at: this.now() },
+          });
+          if (!marked.count) continue;
+          this.logger.warn(
+            `Order ${order.id}: refund job was lost, queued again`,
+          );
+          await this.queues.requeueRefund(order.id);
+          continue;
+        }
+        if (await this.leaveToPerson(order.id, 'retries_exhausted')) handed++;
+      } catch (e) {
+        this.logger.error(
+          `Refund sweep, order ${order.id}: ${errorMessage(e)}`,
+        );
+      }
+    }
+    if (handed)
+      this.logger.error(
+        `Refund sweep: ${handed} pending refund(s) without a job left to a person`,
+      );
+    return handed;
+  }
+
+  /** refund_pending → refund_manual, then the venue hears it. False when the refund was settled meanwhile. */
+  async leaveToPerson(
+    orderId: string,
+    reason: RefundManualReason,
+  ): Promise<boolean> {
+    const done = await this.prisma.customer_order.updateMany({
+      where: { id: orderId, payment_status: 'refund_pending' },
+      data: refundManualData(reason),
+    });
+    if (!done.count) return false;
+    await this.live?.changed(orderId);
+    await this.alerts.refundManual(orderId);
+    return true;
+  }
+
+  private async refundOrder(job: Job<RefundJob>): Promise<void> {
     const order = await this.prisma.customer_order.findUnique({
       where: { id: job.data.orderId },
       include: { payments: { where: { status: 'paid' } } },
@@ -166,7 +289,10 @@ export class RefundProcessor implements OnModuleInit, OnModuleDestroy {
     organizationId: string,
     payment: order_payment,
   ): Promise<Outcome> {
-    const cfg = await this.configs.getClick(organizationId);
+    // The keys of a provider switched off later still return its payments (4.2 p. 7)
+    const cfg = await this.configs.getClick(organizationId, {
+      disabledToo: true,
+    });
     if (!cfg || !payment.provider_payment_id)
       return { kind: 'manual', reason: 'provider_unknown' };
     if (

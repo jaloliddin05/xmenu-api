@@ -5828,11 +5828,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Step-Up-Token",
+            "in": "header",
+            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
-          "204": {
-            "description": ""
+          "403": {
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
           },
           "default": {
             "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
@@ -5845,7 +5854,7 @@
             }
           }
         },
-        "summary": "Provayderni o'chirish (kalitlar saqlanadi)",
+        "summary": "Provayderni o'chirish (kalitlar saqlanadi); step-up (docs/PAYMENTS.md, 6)",
         "tags": [
           "Payment providers"
         ],
@@ -12655,6 +12664,12 @@
             "nullable": true,
             "maxLength": 200,
             "description": "manual: the note of the staff member"
+          },
+          "providerConfirmedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Payme confirmed the refund (CancelTransaction): the moment it did. For a refund marked by hand first, the manual fields stay as they were (docs/PAYMENTS.md, 4.3)"
           }
         },
         "required": [
@@ -12662,7 +12677,8 @@
           "source",
           "refundedAt",
           "refundedByStaffId",
-          "note"
+          "note",
+          "providerConfirmedAt"
         ]
       },
       "OrderExternalDto": {
@@ -14041,6 +14057,16 @@
               "completed",
               "returned_to_restaurant"
             ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "returned_to_restaurant: why the order came back (the history). Required for an order paid online (paymentStatus paid): 400 validation_error, field reason, code required"
+          },
+          "refund": {
+            "type": "boolean",
+            "default": false,
+            "description": "returned_to_restaurant of an order paid online: true returns the money to the guest the way a cancel does (Click by itself, Payme by hand in its cabinet); by default the payment stays paid (docs/PAYMENTS.md, 4.1). Ignored for other statuses"
           }
         },
         "required": [

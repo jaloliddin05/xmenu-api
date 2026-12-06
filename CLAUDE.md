@@ -28,7 +28,7 @@ Env: см. `.env.example` (полный; тест сверяет его со с�
 `https://api.telegram.org`), `IIKO_APP_ID` + `IIKO_CLIENT_SECRET` (приложение интегратора iiko, одно на платформу; без
 них `platform_misconfigured`, `feature: pos`), `IIKO_API_BASE_URL` (`infra/iiko/iiko-api-url.ts`; фейк в тестах, в production
 только `https://` на хосте из `IIKO_OFFICIAL_API_HOSTS`), `IIKO_IMAGE_HOSTS` (хосты фото меню iiko, пусто = любой публичный), `OPS_CHAT_ID`, `ORDER_QUEUES`,
-`ORDER_ACTIVE_LIMIT_PER_CUSTOMER` + `ORDER_HOURLY_LIMIT_PER_CUSTOMER` (лимиты заказов гостя), `PAYMENT_FAILED_TTL_HOURS` (через сколько часов брошенный `payment_failed` отменяется, 24), `REFUND_RETRY_DELAYS_SECONDS` + `REFUND_REMINDER_SECONDS` (паузы повторов возврата Click и напоминание; по умолчанию 2/5/10/13 минут и 24 ч, сокращает только стек e2e), `ORDER_PII_RETENTION_DAYS` + `APPLICATION_RETENTION_DAYS` (сроки хранения ПДн, по 365), `SMS_DAILY_LIMIT_PLATFORM` +
+`ORDER_ACTIVE_LIMIT_PER_CUSTOMER` + `ORDER_HOURLY_LIMIT_PER_CUSTOMER` (лимиты заказов гостя), `PAYMENT_FAILED_TTL_HOURS` (через сколько часов брошенный `payment_failed` отменяется, 24), `REFUND_RETRY_DELAYS_SECONDS` + `REFUND_REMINDER_SECONDS` + `REFUND_SWEEP_SECONDS` + `REFUND_STALE_SECONDS` (паузы повторов возврата Click, напоминание и подметальщик; по умолчанию 2/5/10/13 минут, 24 ч, 15 и 45 минут, сокращает только стек e2e), `PAYME_CABINET_URL` (ссылка на кабинет Payme в чате филиала, пусто = без ссылки), `ORDER_PII_RETENTION_DAYS` + `APPLICATION_RETENTION_DAYS` (сроки хранения ПДн, по 365), `SMS_DAILY_LIMIT_PLATFORM` +
 `SMS_DAILY_LIMIT_TENANT` (суточные потолки SMS, в production обязательны), `DEVSMS_API_KEY` + `DEVSMS_BASE_URL` +
 `DEVSMS_WEBHOOK_SECRET` + `SMS_BALANCE_ALERT_THRESHOLD` (провайдер devsms, раздел «SMS»), `SWAGGER_ENABLED`,
 `MINIAPP_URL`, `CLICK_MERCHANT_API_BASE_URL` (база Merchant API Click для возвратов, `payment/domain/click-api-url.ts`; фейк в
@@ -213,11 +213,18 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
 Оплату подтверждает только вебхук провайдера. Эскалация: 45 с повтор в Telegram, 120 с SMS, 300 с авто-отмена и
 возврат. Робозвонка в цепочке нет: задачи `esc-call`, оставшиеся в Redis, молча пропускаются.
 - Оплата и возвраты (контракт `docs/API.md`, «Оплата онлайн и возвраты»; спецификация `../docs/PAYMENTS.md`). Отмена
-  оплаченного заказа решает судьбу денег в `OrderTransitionService` (`refundOnCancel`): Click → `refund_pending` и
-  задание `order-refunds` (`RefundProcessor`: status, затем reversal, классификация `payment/domain/click-refund.ts`,
-  4 повтора за ~30 минут, `REFUND_RETRY_DELAYS_MS`); Payme → сразу `refund_manual` (`payme_cabinet`); `refund: false`
-  после принятия оставляет `paid`. Payme `CancelTransaction` для `state 2` отменяет невыданный заказ (`payment_refunded`,
-  эффект `payment_refunded`), для `completed` отвечает `-31007`. `refund_manual` слышат чат филиала и web push
+  оплаченного заказа решает судьбу денег в `OrderTransitionService` (`refundOnCancel`, у `returned_to_restaurant`
+  `refundOnReturn`: деньги остаются, пока оператор не попросит `refund: true`; общий `startRefund`): Click →
+  `refund_pending` (`refund_requested_at`) и задание `order-refunds` (`RefundProcessor`: status, затем reversal,
+  классификация `payment/domain/click-refund.ts`, 4 повтора за ~30 минут, `REFUND_RETRY_DELAYS_MS`; исключение на
+  последней попытке и упавшее мимо обработчика задание → `retries_exhausted`; ключи и у выключенного провайдера); без
+  очередей сразу `refund_manual`; Payme → сразу `refund_manual` (`payme_cabinet`); `refund: false` после принятия
+  оставляет `paid`. Подметальщик (задание `sweep` той же очереди, `REFUND_SWEEP_SECONDS`/`REFUND_STALE_SECONDS`, 15 и
+  45 минут): `refund_pending` без живого задания ставится заново один раз (`refund_requeued_at`), потом
+  `retries_exhausted`. Payme `CancelTransaction` для `state 2` отменяет невыданный заказ (`payment_refunded`,
+  эффект `payment_refunded`), для `completed` и `handed_to_external` отвечает `-31007` (перепроверка под блокировкой
+  заказа), уже `refunded` вручную не затирает (только `refund_provider_confirmed_at`); выключенный Payme принимает
+  `CancelTransaction` и `CheckTransaction`. О переходе в `refunded` любым путём гостю Mini App пишет `notifyRefunded`. `refund_manual` слышат чат филиала и web push
   (`RefundAlertService`, эффект `refund_manual`), повтор раз в сутки отложенным заданием `reminder` той же очереди,
   копия в ops-чат при `retries_exhausted`. Закрывает его `OrderRefundService` (`POST /order/:id/refund/manual`,
   step-up). Коды ответов Click не подтверждены (`CLICK_TERMS_REJECTION_CODES` пуст, `CLICK_REVERSED_STATUSES`).

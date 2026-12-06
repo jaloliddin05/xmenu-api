@@ -1,4 +1,6 @@
+import { Logger } from '@nestjs/common';
 import { order_payment } from '@prisma/client';
+import { errorMessage } from 'src/infra/helper/error-text';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import {
   OrderTransitionService,
@@ -17,6 +19,14 @@ import { lockOrder } from './order-lock';
 import { isFinalStatus } from 'src/modules/order/domain/order-state-machine';
 import type { OrderStatusName } from 'src/modules/order/domain/order-state-machine';
 import { refundedData } from '../domain/refund-state';
+import type { CustomerNotifierService } from 'src/modules/order/notifications/customer-notifier.service';
+
+/**
+ * The guest has the food (or a delivery service has it): Payme cannot cancel the payment (-31007, docs/PAYMENTS.md,
+ * 4.1 and 4.3)
+ */
+const HANDED_OVER = new Set(['completed', 'handed_to_external']);
+const logger = new Logger('Payme');
 
 const toTx = (p: order_payment): PaymeTx => ({
   id: p.provider_transaction_id ?? '',
@@ -37,6 +47,7 @@ export class PrismaPaymeStore implements PaymeStore {
     private readonly transitions: OrderTransitionService,
     private readonly organizationId: string,
     private readonly live?: LiveOrderNotifier,
+    private readonly guest?: Pick<CustomerNotifierService, 'notifyRefunded'>,
   ) {}
 
   private get scope() {
@@ -156,7 +167,7 @@ export class PrismaPaymeStore implements PaymeStore {
       });
       const order = await tx.customer_order.findUniqueOrThrow({
         where: { id: t.orderId },
-        select: { status: true },
+        select: { status: true, payment_status: true },
       });
       const at = new Date(now);
 
@@ -180,10 +191,13 @@ export class PrismaPaymeStore implements PaymeStore {
                 note: reason === 4 ? 'expired' : 'cancelled',
               })
             : null;
-        return { payment, transition, refunded: false };
+        return { payment, transition, refunded: false, notify: false };
       }
 
       if (p.provider_state === 2) {
+        // canRefund read the status before the lock: the order may have been handed over since (4.3 p. 3)
+        if (HANDED_OVER.has(order.status))
+          throw new PaymeRpcError(PAYME_ERROR.CANT_CANCEL);
         // Payme returned the money (the venue cancelled the payment in its cabinet; docs/PAYMENTS.md, 4.3). An
         // order not handed over yet is cancelled (payment_refunded) and the branch chat hears it; the money is
         // back already, so no refund job and no "refund waits for a person".
@@ -215,14 +229,18 @@ export class PrismaPaymeStore implements PaymeStore {
             ],
           };
         }
+        // Marked returned by hand before Payme said so: the manual mark stays, Payme's word is only recorded
+        const markedByHand = order.payment_status === 'refunded';
         await tx.customer_order.update({
           where: { id: t.orderId },
-          data: refundedData(at),
+          data: markedByHand
+            ? { refund_provider_confirmed_at: at }
+            : { ...refundedData(at), refund_provider_confirmed_at: at },
         });
-        return { payment, transition, refunded: true };
+        return { payment, transition, refunded: true, notify: !markedByHand };
       }
 
-      return { payment: p, transition: null, refunded: false }; // allaqachon bekor
+      return { payment: p, transition: null, refunded: false, notify: false }; // allaqachon bekor
     });
 
     if (done.transition)
@@ -232,19 +250,29 @@ export class PrismaPaymeStore implements PaymeStore {
       );
     // payment_status = refunded changes without a new status (or after the version the event carried)
     if (done.refunded) await this.live?.changed(t.orderId);
+    // The Mini App guest hears of the money like after a Click refund (4.4); a failure must not fail Payme's call
+    if (done.notify)
+      await this.guest
+        ?.notifyRefunded(t.orderId)
+        .catch((e) =>
+          logger.error(
+            `Order ${t.orderId}: refund notification failed: ${errorMessage(e)}`,
+          ),
+        );
     return toTx(done.payment);
   }
 
   /**
    * A performed transaction can be cancelled until the order is handed over (docs/PAYMENTS.md, 4.3): a cancelled
-   * order, or one still on its way to the guest. A completed order answers -31007.
+   * order, or one still on its way to the guest. completed and handed_to_external answer -31007; cancelTx checks
+   * it again under the order lock.
    */
   async canRefund(t: PaymeTx): Promise<boolean> {
     const o = await this.prisma.customer_order.findUnique({
       where: { id: t.orderId },
       select: { status: true },
     });
-    return !!o && o.status !== 'completed';
+    return !!o && !HANDED_OVER.has(o.status);
   }
 
   async statement(from: number, to: number) {

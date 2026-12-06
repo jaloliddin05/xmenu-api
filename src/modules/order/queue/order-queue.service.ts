@@ -12,10 +12,13 @@ export const ESCALATION_QUEUE = 'order-escalation';
 export const REFUND_QUEUE = 'order-refunds';
 const DEFAULT_REFUND_RETRY_DELAYS_MS = [2, 5, 10, 13].map((m) => m * 60_000);
 const DEFAULT_REFUND_REMINDER_MS = 24 * 3600 * 1000;
+const DEFAULT_REFUND_SWEEP_MS = 15 * 60_000;
+const DEFAULT_REFUND_STALE_MS = 45 * 60_000;
 
 /**
  * Refund timings may be shortened by env (e2e stack only): REFUND_RETRY_DELAYS_SECONDS, a comma-separated list
- * of positive integers, and REFUND_REMINDER_SECONDS. Anything invalid falls back to the defaults.
+ * of positive integers, REFUND_REMINDER_SECONDS, REFUND_SWEEP_SECONDS and REFUND_STALE_SECONDS. Anything invalid
+ * falls back to the defaults.
  */
 export function refundRetryDelaysMs(
   env: NodeJS.ProcessEnv = process.env,
@@ -27,12 +30,16 @@ export function refundRetryDelaysMs(
     ? seconds.map((x) => x * 1000)
     : DEFAULT_REFUND_RETRY_DELAYS_MS;
 }
-export function refundReminderMs(env: NodeJS.ProcessEnv = process.env): number {
-  const seconds = Number(env.REFUND_REMINDER_SECONDS);
-  return Number.isInteger(seconds) && seconds > 0
-    ? seconds * 1000
-    : DEFAULT_REFUND_REMINDER_MS;
-}
+const secondsOr = (raw: string | undefined, fallbackMs: number): number => {
+  const seconds = Number(raw);
+  return Number.isInteger(seconds) && seconds > 0 ? seconds * 1000 : fallbackMs;
+};
+export const refundReminderMs = (env: NodeJS.ProcessEnv = process.env) =>
+  secondsOr(env.REFUND_REMINDER_SECONDS, DEFAULT_REFUND_REMINDER_MS);
+export const refundSweepMs = (env: NodeJS.ProcessEnv = process.env) =>
+  secondsOr(env.REFUND_SWEEP_SECONDS, DEFAULT_REFUND_SWEEP_MS);
+export const refundStaleMs = (env: NodeJS.ProcessEnv = process.env) =>
+  secondsOr(env.REFUND_STALE_SECONDS, DEFAULT_REFUND_STALE_MS);
 
 /**
  * A Click refund (docs/PAYMENTS.md, 4.2): the first attempt and 4 retries after network errors and 5xx, about
@@ -48,7 +55,25 @@ export const refundBackoff = (attemptsMade: number): number =>
   ];
 /** A refund that waits for a person is repeated to the venue once a day while it waits (PAYMENTS.md, 4.5) */
 export const REFUND_REMINDER_MS = refundReminderMs();
+/**
+ * The sweeper (docs/PAYMENTS.md, 4.2 p. 8): every REFUND_SWEEP_MS a refund_pending older than REFUND_STALE_MS without
+ * a live job is queued again once, the second time it goes to a person (retries_exhausted). It closes a job lost
+ * with Redis at the moment of the cancel, or one that failed outside the handler.
+ */
+export const REFUND_SWEEP_MS = refundSweepMs();
+export const REFUND_STALE_MS = refundStaleMs();
+const REFUND_SWEEP_SCHEDULER = 'refund-sweep';
+const refundJobId = (orderId: string) => `refund-${orderId}`;
+/** Job states in which the refund of an order is still going to run */
+const LIVE_JOB_STATES = new Set([
+  'active',
+  'waiting',
+  'waiting-children',
+  'delayed',
+  'prioritized',
+]);
 export interface RefundJob {
+  /** refund and reminder jobs; the sweep job has none */
   orderId: string;
   /** reminder jobs: the number of this reminder (1, 2, ...) */
   reminder?: number;
@@ -251,11 +276,48 @@ export class OrderQueueService implements OnModuleDestroy {
     });
   }
 
-  enqueueRefund(orderId: string) {
-    return this.safe('enqueueRefund', () =>
-      this.refundQueue.add('refund', { orderId } satisfies RefundJob, {
-        jobId: `refund-${orderId}`,
-      }),
+  /**
+   * False when the job is not in the queue: no queues (the caller never gets here then, see
+   * OrderTransitionService) or Redis failed. The order stays refund_pending and the sweeper picks it up.
+   */
+  async enqueueRefund(orderId: string): Promise<boolean> {
+    if (!this.enabled) return false;
+    try {
+      await this.refundQueue.add('refund', { orderId } satisfies RefundJob, {
+        jobId: refundJobId(orderId),
+      });
+      return true;
+    } catch (e) {
+      this.logger.error(
+        `enqueueRefund (order ${orderId}): ${errorMessage(e)}; the refund sweeper queues it again`,
+      );
+      return false;
+    }
+  }
+
+  /** Whether the refund job of the order is still going to run. Throws when Redis does not answer. */
+  async refundJobLive(orderId: string): Promise<boolean> {
+    const job = await this.refundQueue.getJob(refundJobId(orderId));
+    return !!job && LIVE_JOB_STATES.has(await job.getState());
+  }
+
+  /** The sweeper queues the refund again: a dead job of the order (failed) is removed first, its id is the key. */
+  async requeueRefund(orderId: string): Promise<void> {
+    const queue = this.refundQueue;
+    await queue.remove(refundJobId(orderId));
+    await queue.add('refund', { orderId } satisfies RefundJob, {
+      jobId: refundJobId(orderId),
+    });
+  }
+
+  /** The repeatable sweep job (replaces the interval of an older version on start). */
+  scheduleRefundSweep() {
+    return this.safe('scheduleRefundSweep', () =>
+      this.refundQueue.upsertJobScheduler(
+        REFUND_SWEEP_SCHEDULER,
+        { every: REFUND_SWEEP_MS },
+        { name: 'sweep', data: {}, opts: { removeOnFail: 100 } },
+      ),
     );
   }
 

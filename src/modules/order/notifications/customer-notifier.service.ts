@@ -10,7 +10,7 @@ import {
 import { OrderStatusName } from '../domain/order-state-machine';
 import { OrderQueueService } from '../queue/order-queue.service';
 import { customerLangFor } from './customer-language';
-import { CUSTOMER_TEXTS } from './customer-messages';
+import { CUSTOMER_TEXTS, guestMoment, guestSum } from './customer-messages';
 import {
   guestTarget,
   sendFailure,
@@ -55,6 +55,8 @@ export class CustomerNotifierService {
         status: true,
         payment_method: true,
         payment_status: true,
+        total: true,
+        currency: true,
         cancelled_by: true,
         cancel_reason: true,
         fulfillment: true,
@@ -88,6 +90,9 @@ export class CustomerNotifierService {
       where: { id: orderId },
       select: {
         number: true,
+        total: true,
+        currency: true,
+        refunded_at: true,
         organization_id: true,
         channel: true,
         customer: { select: { language: true } },
@@ -102,7 +107,11 @@ export class CustomerNotifierService {
     );
     await this.dispatch({
       orderId,
-      text: CUSTOMER_TEXTS[lang].refunded(order.number),
+      text: CUSTOMER_TEXTS[lang].refunded(
+        order.number,
+        guestSum(order.total, order.currency, lang),
+        guestMoment(order.refunded_at ?? new Date()),
+      ),
     });
   }
 

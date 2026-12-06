@@ -340,6 +340,11 @@ model customer_order {
   // Manual refunds: the staff member who marked it and their note (no guest data)
   refunded_by_staff_id String?
   refund_note          String? @db.VarChar(200)
+  // Click refunds (docs/PAYMENTS.md, 4.2 p. 8): when the refund was asked for and when the sweeper queued it again
+  refund_requested_at  DateTime?
+  refund_requeued_at   DateTime?
+  // Payme CancelTransaction came for an order already refunded by hand (4.3 p. 3): the manual fields stay
+  refund_provider_confirmed_at DateTime?
 
   currency        String
   subtotal        Int

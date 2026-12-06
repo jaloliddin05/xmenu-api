@@ -1,7 +1,7 @@
 import { isKitchenStep } from '../domain/kitchen';
 import { isOnlineMethod, paidAtDoor } from '../domain/delivery-payment';
 import type { Lang } from 'src/infra/http/request-helpers';
-import { CUSTOMER_TEXTS } from './customer-messages';
+import { CUSTOMER_TEXTS, guestSum } from './customer-messages';
 import type { OrderWithItems } from '../services/order-view';
 import {
   nextRestaurantStatus,
@@ -226,9 +226,14 @@ export function buildRestaurantKeyboard(
 export function buildCustomerText(
   order: Pick<
     OrderWithItems,
-    'number' | 'status' | 'payment_method' | 'payment_status' | 'cancelled_by'
+    | 'number'
+    | 'status'
+    | 'payment_method'
+    | 'payment_status'
+    | 'cancelled_by'
+    | 'total'
   > &
-    Partial<Pick<OrderWithItems, 'cancel_reason'>> &
+    Partial<Pick<OrderWithItems, 'cancel_reason' | 'currency'>> &
     Partial<
       Pick<OrderWithItems, 'fulfillment' | 'door_problem' | 'external_service'>
     >,
@@ -237,6 +242,15 @@ export function buildCustomerText(
   courierName: string | null = null,
 ): string | null {
   const t = CUSTOMER_TEXTS[lang];
+  // An online payment on its way back (refund_manual too: for the guest it is the same, docs/PAYMENTS.md, 4.4)
+  const refund =
+    isOnlineMethod(order.payment_method) &&
+    ['refund_pending', 'refund_manual', 'refunded'].includes(
+      order.payment_status,
+    )
+      ? `
+${t.refunding(guestSum(order.total, order.currency ?? 'UZS', lang))}`
+      : '';
   const n = order.number;
   switch (order.status) {
     case 'pending_acceptance':
@@ -256,7 +270,7 @@ export function buildCustomerText(
     case 'problem_at_door':
       return order.door_problem === 'no_answer' ? t.courierAtDoor(n) : null;
     case 'returned_to_restaurant':
-      return t.returned(n);
+      return `${t.returned(n)}${refund}`;
     case 'handed_to_external':
       return t.handedToExternal(n, esc(order.external_service ?? ''));
     case 'completed':
@@ -265,12 +279,6 @@ export function buildCustomerText(
       if (order.cancelled_by === 'customer') return null; // сам отменил — он это видит в приложении
       // The guest left an unpaid order in payment_failed (PAYMENT_FAILED_TTL_HOURS): the timeline shows it
       if (order.cancel_reason === PAYMENT_EXPIRED_REASON) return null;
-      const refund =
-        isOnlineMethod(order.payment_method) &&
-        ['refund_pending', 'refunded'].includes(order.payment_status)
-          ? `
-${t.refundNote}`
-          : '';
       return `${t.cancelledByVenue(n)}${refund}`;
     }
     default:
@@ -401,10 +409,15 @@ export function buildRefundManualText(
   total: number,
   reason: RefundManualReasonName,
   reminder = false,
+  paymeCabinetUrl?: string,
 ): string {
   return [
     `${reminder ? '⏰ Напоминание: нужен' : '💸 Нужен'} <b>возврат по заказу №${number}</b> · ${fmtSum(total)}`,
     REFUND_TODO[reason],
+    // PAYME_CABINET_URL: a link only when it is set (docs/PAYMENTS.md, 4.3 p. 1)
+    ...(reason === 'payme_cabinet' && paymeCabinetUrl
+      ? [`<a href="${esc(paymeCabinetUrl)}">Открыть кабинет Payme Business</a>`]
+      : []),
     'После возврата нажмите «Деньги возвращены вручную» в карточке заказа в дашборде.',
   ].join('\n');
 }

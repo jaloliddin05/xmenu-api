@@ -50,7 +50,22 @@ describe('payment webhooks: tenant by id only', () => {
     expect(findUnique).not.toHaveBeenCalled();
 
     await payme.handle(ID, 'Basic x', { id: 8 } as any);
-    expect(configs.getPayme).toHaveBeenCalledWith(ID);
+    expect(configs.getPayme).toHaveBeenCalledWith(ID, { disabledToo: false });
+  });
+
+  it('Payme: a provider switched off still cancels and checks its payments, nothing else (docs/PAYMENTS.md, 4.2 p. 7)', async () => {
+    const payme = new PaymeController(prisma(), configs as any, {} as any);
+    for (const method of ['CancelTransaction', 'CheckTransaction'])
+      await payme.handle(ID, 'Basic x', { id: 9, method } as any);
+    await payme.handle(ID, 'Basic x', {
+      id: 10,
+      method: 'CreateTransaction',
+    } as any);
+    expect(configs.getPayme.mock.calls.map((c: unknown[]) => c[1])).toEqual([
+      { disabledToo: true },
+      { disabledToo: true },
+      { disabledToo: false },
+    ]);
   });
 
   it('GET /payment-provider gives webhook URLs on the organization id', async () => {

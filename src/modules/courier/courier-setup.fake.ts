@@ -49,6 +49,8 @@ export async function setup() {
     say: jest.fn(async () => undefined),
   };
   const queues = {
+    enabled: true,
+    enqueueRefund: jest.fn(async () => true),
     enqueueCourierCard: jest.fn(async () => undefined),
     resetDeliveryTimers: jest.fn(async (..._a: unknown[]) => undefined),
   };

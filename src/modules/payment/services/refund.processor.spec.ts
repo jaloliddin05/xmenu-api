@@ -1,7 +1,10 @@
 import type { Job } from 'bullmq';
 import { RefundProcessor } from './refund.processor';
 import { clickPaymentStatus, clickReversePayment } from './click-api';
-import { REFUND_ATTEMPTS } from 'src/modules/order/queue/order-queue.service';
+import {
+  REFUND_ATTEMPTS,
+  REFUND_STALE_MS,
+} from 'src/modules/order/queue/order-queue.service';
 
 jest.mock('./click-api', () => ({
   clickPaymentStatus: jest.fn(),
@@ -30,7 +33,12 @@ class TestProcessor extends RefundProcessor {
 
 function setup(
   payments: Record<string, unknown>[] = [{ provider: 'click' }],
-  opts: { cfg?: object | null; paymentStatus?: string } = {},
+  opts: {
+    cfg?: object | null;
+    paymentStatus?: string;
+    stale?: { id: string; refund_requeued_at: Date | null }[];
+    live?: Set<string>;
+  } = {},
 ) {
   const order = {
     id: 'o1',
@@ -47,6 +55,7 @@ function setup(
   const prisma = {
     customer_order: {
       findUnique: jest.fn(async () => order),
+      findMany: jest.fn(async (..._a: unknown[]) => opts.stale ?? []),
       updateMany: jest.fn(async (..._a: unknown[]) => ({ count: 1 })),
     },
     order_payment: { update: jest.fn(async (..._a: unknown[]) => ({})) },
@@ -55,13 +64,21 @@ function setup(
   const guest = { notifyRefunded: jest.fn(async () => undefined) };
   const live = { changed: jest.fn(async (..._a: unknown[]) => undefined) };
   const configs = {
-    getClick: jest.fn(async () => (opts.cfg === undefined ? CFG : opts.cfg)),
+    getClick: jest.fn(async (..._a: unknown[]) =>
+      opts.cfg === undefined ? CFG : opts.cfg,
+    ),
+  };
+  const queues = {
+    refundJobLive: jest.fn(async (id: string) => !!opts.live?.has(id)),
+    requeueRefund: jest.fn(async (..._a: unknown[]) => undefined),
+    scheduleRefundSweep: jest.fn(async () => undefined),
   };
   const processor = new TestProcessor(
     prisma as any,
     configs as any,
     alerts as any,
     guest as any,
+    queues as any,
     live as any,
   );
   const run = (attemptsMade = 0, name = 'refund', data: object = {}) =>
@@ -73,7 +90,17 @@ function setup(
     } as unknown as Job<{ orderId: string }>);
   const savedOrder = () =>
     (prisma.customer_order.updateMany.mock.calls[0] as any)?.[0];
-  return { run, prisma, alerts, guest, live, savedOrder };
+  return {
+    run,
+    prisma,
+    alerts,
+    guest,
+    live,
+    queues,
+    configs,
+    processor,
+    savedOrder,
+  };
 }
 
 describe('RefundProcessor: Click (docs/PAYMENTS.md, 4.2)', () => {
@@ -180,10 +207,146 @@ describe('RefundProcessor: Click (docs/PAYMENTS.md, 4.2)', () => {
     expect(s.prisma.customer_order.updateMany).not.toHaveBeenCalled();
   });
 
+  it('the keys of a provider switched off later still refund (4.2 p. 7)', async () => {
+    status.mockResolvedValue(ok({ payment_status: 2 }));
+    reversal.mockResolvedValue(ok());
+    const s = setup();
+    await s.run();
+    expect(s.configs.getClick).toHaveBeenCalledWith('org-1', {
+      disabledToo: true,
+    });
+  });
+
+  it('an exception (keys that do not decrypt, the database) is retried, and on the last attempt goes to a person (4.2 p. 6)', async () => {
+    const s = setup();
+    s.configs.getClick.mockRejectedValue(new Error('key does not decrypt'));
+    await expect(s.run(0)).rejects.toThrow('key does not decrypt');
+    expect(s.prisma.customer_order.updateMany).not.toHaveBeenCalled();
+
+    await s.run(REFUND_ATTEMPTS - 1);
+    expect(s.savedOrder()).toEqual({
+      where: { id: 'o1', payment_status: 'refund_pending' },
+      data: {
+        payment_status: 'refund_manual',
+        refund_manual_reason: 'retries_exhausted',
+      },
+    });
+    expect(s.alerts.refundManual).toHaveBeenCalledWith('o1');
+    expect(s.live.changed).toHaveBeenCalledWith('o1');
+  });
+
+  it('a job failed outside the handler (stalled) on its last attempt goes to a person; an earlier failure does not', async () => {
+    const s = setup();
+    const failed = (attemptsMade: number) =>
+      (s.processor as any).onFailed(
+        {
+          name: 'refund',
+          data: { orderId: 'o1' },
+          attemptsMade,
+          opts: { attempts: REFUND_ATTEMPTS },
+        },
+        new Error('job stalled more than allowable limit'),
+      );
+    await failed(1);
+    expect(s.prisma.customer_order.updateMany).not.toHaveBeenCalled();
+    await failed(REFUND_ATTEMPTS);
+    expect(s.savedOrder().data.refund_manual_reason).toBe('retries_exhausted');
+    expect(s.alerts.refundManual).toHaveBeenCalledWith('o1');
+  });
+
   it('a reminder job goes to the alert service with its number', async () => {
     const s = setup();
     await s.run(0, 'reminder', { reminder: 3 });
     expect(s.alerts.refundManual).toHaveBeenCalledWith('o1', 3);
     expect(s.prisma.customer_order.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe('RefundProcessor: the sweeper (docs/PAYMENTS.md, 4.2 p. 8)', () => {
+  it('reads refund_pending older than the stale age (or with no moment at all)', async () => {
+    const s = setup();
+    await s.run(0, 'sweep', {});
+    expect(s.prisma.customer_order.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          payment_status: 'refund_pending',
+          OR: [
+            { refund_requested_at: null },
+            {
+              refund_requested_at: {
+                lt: new Date(NOW.getTime() - REFUND_STALE_MS),
+              },
+            },
+          ],
+        },
+      }),
+    );
+  });
+
+  it('a live job is left alone; a lost one is queued again once with a mark; queued already → a person', async () => {
+    const s = setup(undefined, {
+      stale: [
+        { id: 'live', refund_requeued_at: null },
+        { id: 'lost', refund_requeued_at: null },
+        { id: 'again', refund_requeued_at: new Date() },
+      ],
+      live: new Set(['live']),
+    });
+    await s.processor.sweep(NOW);
+
+    expect(s.queues.requeueRefund).toHaveBeenCalledTimes(1);
+    expect(s.queues.requeueRefund).toHaveBeenCalledWith('lost');
+    expect(s.prisma.customer_order.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'lost',
+        payment_status: 'refund_pending',
+        refund_requeued_at: null,
+      },
+      data: { refund_requeued_at: NOW },
+    });
+    expect(s.prisma.customer_order.updateMany).toHaveBeenCalledWith({
+      where: { id: 'again', payment_status: 'refund_pending' },
+      data: {
+        payment_status: 'refund_manual',
+        refund_manual_reason: 'retries_exhausted',
+      },
+    });
+    expect(s.alerts.refundManual).toHaveBeenCalledTimes(1);
+    expect(s.alerts.refundManual).toHaveBeenCalledWith('again');
+  });
+
+  it('Redis does not answer for one order: the others are still swept', async () => {
+    const s = setup(undefined, {
+      stale: [
+        { id: 'a', refund_requeued_at: new Date() },
+        { id: 'b', refund_requeued_at: new Date() },
+      ],
+    });
+    s.queues.refundJobLive.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    await s.processor.sweep(NOW);
+    expect(s.alerts.refundManual).toHaveBeenCalledWith('b');
+    expect(s.alerts.refundManual).not.toHaveBeenCalledWith('a');
+  });
+
+  it('no queues (ORDER_QUEUES=off): every pending refund goes to a person on start, the queue is not asked', async () => {
+    const before = process.env.ORDER_QUEUES;
+    process.env.ORDER_QUEUES = 'off';
+    try {
+      const s = setup(undefined, {
+        stale: [{ id: 'a', refund_requeued_at: null }],
+      });
+      await s.processor.onModuleInit();
+      expect(s.prisma.customer_order.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { payment_status: 'refund_pending' },
+        }),
+      );
+      expect(s.queues.refundJobLive).not.toHaveBeenCalled();
+      expect(s.queues.scheduleRefundSweep).not.toHaveBeenCalled();
+      expect(s.alerts.refundManual).toHaveBeenCalledWith('a');
+    } finally {
+      if (before === undefined) delete process.env.ORDER_QUEUES;
+      else process.env.ORDER_QUEUES = before;
+    }
   });
 });

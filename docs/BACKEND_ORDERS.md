@@ -79,8 +79,9 @@ cancelled — из awaiting_payment, payment_failed, pending_acceptance, accepte
 пропускаются. Каждая задача перечитывает статус и ничего не делает, если заказ уже принят/отменён.
 
 **Возвраты** (`../../docs/PAYMENTS.md`, `API.md`, «Оплата онлайн и возвраты»): Click — автоматически через Merchant
-API (status, затем reversal; очередь `order-refunds`, 4 повтора за ~30 минут), отказ по условиям и исчерпанные
-повторы → `refund_manual`. Payme — мерчант вернуть деньги сам **не может**: отмена сразу ставит `refund_manual`
+API (status, затем reversal; очередь `order-refunds`, 4 повтора за ~30 минут), отказ по условиям, исчерпанные
+повторы и исключение на последней попытке → `refund_manual`; подметальщик раз в 15 минут ставит заново потерянное
+задание (один раз) или отдаёт возврат человеку; без очередей (`ORDER_QUEUES=off`) возврат сразу `refund_manual`. Payme — мерчант вернуть деньги сам **не может**: отмена сразу ставит `refund_manual`
 (`payme_cabinet`), заведение отменяет платёж в кабинете Payme Business, Payme вызывает `CancelTransaction` →
 `refunded`. О `refund_manual` заведение узнаёт в чате филиала и по web push, раз в сутки повтор; «Деньги возвращены
 вручную» — `POST /order/:id/refund/manual`.

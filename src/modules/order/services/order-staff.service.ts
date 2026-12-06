@@ -46,7 +46,14 @@ export type RestaurantAction =
   /** refund: false keeps the payment of an order cancelled after accepting (docs/PAYMENTS.md, 4.1) */
   | { type: 'reject'; reason?: string; refund?: boolean }
   | { type: 'next'; settledWith?: SettledWithName }
-  | { type: 'set'; status: OrderStatusName; settledWith?: SettledWithName };
+  /** returned_to_restaurant of a paid order: refund true returns the money, reason is required (PAYMENTS.md, 4.1) */
+  | {
+      type: 'set';
+      status: OrderStatusName;
+      settledWith?: SettledWithName;
+      refund?: boolean;
+      reason?: string;
+    };
 
 type StaffOrderRow = Prisma.customer_orderGetPayload<{
   include: typeof INCLUDE;
@@ -168,6 +175,8 @@ export class OrderStaffService {
         refundedAt: order.refunded_at?.toISOString() ?? null,
         refundedByStaffId: order.refunded_by_staff_id,
         note: order.refund_note,
+        providerConfirmedAt:
+          order.refund_provider_confirmed_at?.toISOString() ?? null,
       },
       // The order in iiko (docs/API.md, "Передача заказа в iiko"); null when the branch has no iiko
       pos: order.pos_order ? toPosView(order.pos_order) : null,
@@ -364,6 +373,17 @@ export class OrderStaffService {
         'required',
         'The reason is required to cancel a paid order',
       );
+    if (
+      action.type === 'set' &&
+      action.status === 'returned_to_restaurant' &&
+      !action.reason?.trim() &&
+      order.payment_status === 'paid'
+    )
+      throw fieldError(
+        'reason',
+        'required',
+        'The reason is required to return a paid order',
+      );
     if (expectedStatus && current !== expectedStatus)
       return { changed: false, status: current, conflict: true };
     const from = expectedStatus ?? current;
@@ -386,8 +406,16 @@ export class OrderStaffService {
       actorId,
       expectedFrom: expectedStatus,
       reason:
-        action.type === 'reject' ? (action.reason ?? 'declined') : undefined,
-      refund: action.type === 'reject' ? action.refund : undefined,
+        action.type === 'reject'
+          ? (action.reason ?? 'declined')
+          : action.type === 'set' && action.status === 'returned_to_restaurant'
+            ? action.reason?.trim() || undefined
+            : undefined,
+      refund:
+        action.type === 'reject' ||
+        (action.type === 'set' && action.status === 'returned_to_restaurant')
+          ? action.refund
+          : undefined,
       settledWith:
         action.type === 'next' || action.type === 'set'
           ? action.settledWith

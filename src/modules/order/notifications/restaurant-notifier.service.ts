@@ -261,7 +261,13 @@ export class RestaurantNotifierService {
     reminder: boolean,
   ): Promise<void> {
     return this.alertDelivery(orderId, (number) =>
-      buildRefundManualText(number, total, reason, reminder),
+      buildRefundManualText(
+        number,
+        total,
+        reason,
+        reminder,
+        process.env.PAYME_CABINET_URL?.trim() || undefined,
+      ),
     );
   }
 

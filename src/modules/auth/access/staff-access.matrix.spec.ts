@@ -212,6 +212,7 @@ const STEP_UP_EXPECTED: Record<string, string> = {
   'PUT /integrations/iiko/key': 'iiko_key_changed',
   'DELETE /organization/:id': 'organization_deleted',
   'PUT /payment-provider/:provider': 'payment_keys_changed',
+  'POST /payment-provider/:provider/disable': 'payment_keys_changed',
   'DELETE /telegram-bot': 'telegram_bot_removed',
   'PUT /telegram-bot': 'telegram_bot_changed',
   'DELETE /user/:id': 'account_deleted',

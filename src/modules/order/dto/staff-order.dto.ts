@@ -97,4 +97,23 @@ export class SetOrderStatusDto extends KitchenStepDto {
   @ApiProperty({ enum: STAFF_SETTABLE })
   @IsIn(STAFF_SETTABLE)
   readonly status: (typeof STAFF_SETTABLE)[number];
+
+  @ApiPropertyOptional({
+    maxLength: 200,
+    description:
+      'returned_to_restaurant: why the order came back (the history). Required for an order paid online (paymentStatus paid): 400 validation_error, field reason, code required',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  readonly reason?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'returned_to_restaurant of an order paid online: true returns the money to the guest the way a cancel does (Click by itself, Payme by hand in its cabinet); by default the payment stays paid (docs/PAYMENTS.md, 4.1). Ignored for other statuses',
+  })
+  @IsOptional()
+  @IsBoolean()
+  readonly refund?: boolean;
 }

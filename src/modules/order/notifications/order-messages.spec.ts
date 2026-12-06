@@ -1,3 +1,4 @@
+import { CUSTOMER_TEXTS, guestMoment, guestSum } from './customer-messages';
 import {
   buildCustomerText,
   buildDeliveryAlertText,
@@ -234,7 +235,7 @@ describe('customer message', () => {
         }),
         'pending_acceptance',
       ),
-    ).toContain('вернутся');
+    ).toContain('Возвращаем 113 000 сум на карту');
     expect(
       buildCustomerText(
         order({
@@ -245,7 +246,53 @@ describe('customer message', () => {
         }),
         'pending_acceptance',
       ),
-    ).not.toContain('вернутся');
+    ).not.toContain('Возвращаем');
+  });
+
+  it('a refund that waits for a person is "returning" for the guest too, with the sum (docs/PAYMENTS.md, 4.4)', () => {
+    const manual = order({
+      status: 'cancelled',
+      cancelled_by: 'restaurant',
+      payment_method: 'payme',
+      payment_status: 'refund_manual',
+    });
+    expect(buildCustomerText(manual, 'accepted')).toContain(
+      'Возвращаем 113 000 сум на карту, с которой вы платили',
+    );
+    expect(buildCustomerText(manual, 'accepted', 'uz')).toContain(
+      "113 000 so'm qaytarilmoqda",
+    );
+    expect(buildCustomerText(manual, 'accepted', 'en')).toContain(
+      'We are returning 113 000 UZS',
+    );
+  });
+
+  it('a paid delivery returned to the restaurant: the refund line only when the money goes back', () => {
+    const returned = (payment_status: string) =>
+      buildCustomerText(
+        order({
+          status: 'returned_to_restaurant',
+          payment_method: 'click',
+          payment_status,
+        }),
+        'problem_at_door',
+      );
+    expect(returned('refund_pending')).toContain('Возвращаем');
+    expect(returned('paid')).not.toContain('Возвращаем');
+  });
+});
+
+describe('guest refund texts', () => {
+  it('the refunded message carries the sum and the Tashkent time', () => {
+    const at = guestMoment(new Date('2026-12-06T09:05:00Z'));
+    expect(at).toBe('06.12.2026 14:05');
+    expect(
+      CUSTOMER_TEXTS.ru.refunded(7, guestSum(50000, 'UZS', 'ru'), at),
+    ).toBe(
+      '💸 Заказ №7: 50 000 сум возвращены на карту 06.12.2026 14:05. Если деньги не пришли, обратитесь в банк карты.',
+    );
+    expect(CUSTOMER_TEXTS.uz.refunded(7, '1', at)).not.toMatch(/[Ѐ-ӿ]/);
+    expect(guestSum(1, 'USD', 'en')).toBe('1 USD');
   });
 });
 
@@ -350,6 +397,26 @@ describe('refund texts for the branch chat (docs/PAYMENTS.md, 4.5)', () => {
     expect(t).toContain('125 000 сум');
     expect(t).toContain('Payme Business');
     expect(t).toContain('Деньги возвращены вручную');
+    // no PAYME_CABINET_URL: no link
+    expect(t).not.toContain('<a ');
+    expect(
+      buildRefundManualText(
+        1,
+        1,
+        'payme_cabinet',
+        false,
+        'https://cab.example/',
+      ),
+    ).toContain('<a href="https://cab.example/">');
+    expect(
+      buildRefundManualText(
+        1,
+        1,
+        'retries_exhausted',
+        false,
+        'https://cab.example/',
+      ),
+    ).not.toContain('<a ');
     expect(buildRefundManualText(7, 1000, 'provider_rejected', true)).toContain(
       'Напоминание',
     );

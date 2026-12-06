@@ -15,6 +15,7 @@ import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import { LiveOrderNotifier } from 'src/modules/live/live-order-notifier';
 import { Public } from 'src/modules/auth/decorators/public.decorator';
 import { OrderTransitionService } from 'src/modules/order/services/order-transition.service';
+import { CustomerNotifierService } from 'src/modules/order/notifications/customer-notifier.service';
 import { parseTenantId } from 'src/modules/tenant/tenant-key';
 import {
   PAYME_ERROR,
@@ -33,6 +34,12 @@ import { PrismaPaymeStore } from '../stores/prisma-payme.store';
  * Avtorizatsiya: Basic base64("Paycom:<tenant kaliti>"). Har bir javob HTTP 200;
  * xatolar JSON-RPC `error` ichida.
  */
+/** Methods Payme may call after the venue switched it off: they only close or read payments already taken */
+const PAYME_AFTER_DISABLE = new Set<unknown>([
+  'CancelTransaction',
+  'CheckTransaction',
+]);
+
 @ApiExcludeController()
 @Public()
 @SkipPublicRateLimit()
@@ -44,6 +51,7 @@ export class PaymeController {
     private readonly prisma: PrismaService,
     private readonly configs: PaymentConfigService,
     private readonly transitions: OrderTransitionService,
+    private readonly guest: CustomerNotifierService,
     @Optional() private readonly live?: LiveOrderNotifier,
   ) {}
 
@@ -68,13 +76,23 @@ export class PaymeController {
             select: { id: true, is_active: true },
           })
         : null;
-      const cfg = org?.is_active ? await this.configs.getPayme(org.id) : null;
+      // A provider switched off still cancels (refunds) and checks the payments it took (docs/PAYMENTS.md, 4.2 p. 7)
+      const disabledToo = PAYME_AFTER_DISABLE.has(body?.method);
+      const cfg = org?.is_active
+        ? await this.configs.getPayme(org.id, { disabledToo })
+        : null;
       // Noma'lum tenant va noto'g'ri parol bir xil javob beradi — tenantlar ro'yxatini sezdirmaymiz.
       if (!org || !cfg || !verifyPaymeAuth(auth, cfg.key))
         return err(PAYME_ERROR.INSUFFICIENT_PRIVILEGE);
 
       return await new PaymeProtocol(
-        new PrismaPaymeStore(this.prisma, this.transitions, org.id, this.live),
+        new PrismaPaymeStore(
+          this.prisma,
+          this.transitions,
+          org.id,
+          this.live,
+          this.guest,
+        ),
       ).handle(body);
     } catch (e) {
       this.logger.error(`${body?.method} failed: ${errorStack(e)}`);

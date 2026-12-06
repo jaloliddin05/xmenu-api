@@ -21,10 +21,15 @@ ADD COLUMN     "refunded_at" TIMESTAMP(3),
 ADD COLUMN     "refunded_by_staff_id" TEXT,
 ADD COLUMN     "settled_with" "public"."SettledWith";
 
--- The card switch goes away: a venue that offered only card at delivery keeps a method (cash)
-UPDATE "public"."organization_order_settings"
+-- The card switch goes away: a venue left without a working method keeps one (cash). Online works only with an
+-- enabled provider (docs/PAYMENTS.md, section 2)
+UPDATE "public"."organization_order_settings" s
 SET "delivery_pay_cash" = true
-WHERE "delivery_pay_card" AND NOT "delivery_pay_cash" AND NOT "delivery_pay_online";
+WHERE s."delivery_pay_card" AND NOT s."delivery_pay_cash"
+  AND NOT (s."delivery_pay_online" AND EXISTS (
+    SELECT 1 FROM "public"."organization_payment_provider" p
+    WHERE p."organization_id" = s."organization_id" AND p."is_enabled"
+  ));
 
 -- AlterTable
 ALTER TABLE "public"."organization_order_settings" DROP COLUMN "delivery_pay_card";
