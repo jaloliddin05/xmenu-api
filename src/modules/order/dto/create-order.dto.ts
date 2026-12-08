@@ -8,6 +8,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsDefined,
   IsIn,
   IsInt,
   IsOptional,
@@ -16,6 +17,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -113,9 +115,10 @@ export class CreateOrderDto {
 
   @ApiPropertyOptional({
     description:
-      'delivery: the fee the guest saw (GET /delivery/quote). Differs from the current rules → 409 delivery_fee_changed',
+      'Required for delivery (400 validation_error without it): the fee the guest saw (GET /delivery/quote `fee`). Differs from the price the server counts → 409 delivery_fee_changed with the new quote in details. Ignored for pickup',
   })
-  @IsOptional()
+  @ValidateIf((o: CreateOrderDto) => o.fulfillmentMode === 'delivery')
+  @IsDefined()
   @IsInt()
   @Min(0)
   readonly expectedDeliveryFee?: number;

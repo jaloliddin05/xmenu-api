@@ -2,18 +2,20 @@ import { Injectable } from '@nestjs/common';
 import { AppException } from 'src/infra/errors/app-exception';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import {
-  DeliveryPrice,
   distanceKm,
   LatLng,
   priceDelivery,
 } from 'src/modules/branch/domain/delivery-pricing';
 import { BranchService } from 'src/modules/branch/services/branch.service';
-import {
-  branchRateFor,
-  chooseDeliveryBranch,
-} from 'src/modules/order/domain/branch-choice';
+import { branchRateFor } from 'src/modules/order/domain/branch-choice';
 import { OrderSettingsService } from 'src/modules/order/services/order-settings.service';
 import { orderingProblem } from 'src/modules/organization/domain/publication';
+import { chooseDelivery, ZoneCandidate } from '../domain/delivery-choice';
+import {
+  DeliveryFee,
+  deliveryFee,
+  DeliveryPricingMode,
+} from '../domain/delivery-fee';
 import {
   DeliveryPriceCheckDto,
   DeliveryQuoteDto,
@@ -22,18 +24,21 @@ import {
 } from '../dto/delivery-pricing.dto';
 import { DeliveryAreaService } from './delivery-area.service';
 import { DeliveryPricingService } from './delivery-pricing.service';
-import { NO_RULES } from './delivery-rules.mapper';
+import { DeliverySettingsService } from './delivery-settings.service';
+import { DeliveryZoneService } from './delivery-zone.service';
 
 export interface DeliveryChoiceResult {
   branch: { id: string; title: string; address: string };
-  price: DeliveryPrice;
+  zone: ZoneCandidate;
+  pricingMode: DeliveryPricingMode;
+  price: DeliveryFee;
 }
 
 const km = (value: number) => Math.round(value * 100) / 100;
 
 /**
- * The delivery branch and price for an address: one path for the cart quote (GET /delivery/quote) and
- * POST /orders, so the guest sees the price the order is placed with.
+ * The delivery branch, zone and price for an address (docs/DELIVERY.md, sections 4-6): one path for the cart
+ * quote (GET /delivery/quote) and POST /orders, so the guest sees the price the order is placed with.
  */
 @Injectable()
 export class DeliveryQuoteService {
@@ -43,39 +48,37 @@ export class DeliveryQuoteService {
     private readonly settings: OrderSettingsService,
     private readonly pricing: DeliveryPricingService,
     private readonly area: DeliveryAreaService,
+    private readonly deliverySettings: DeliverySettingsService,
+    private readonly zones: DeliveryZoneService,
   ) {}
 
   /**
-   * Branch and price for an order; throws the reason (branch-choice.ts) when no branch can deliver now. The
-   * venue area limits where branch rules apply and prices the gaps with its default rule. The minimum is not
-   * checked here: shortBy tells the caller.
+   * Branch, zone and price for an order; throws the reason (delivery-choice.ts) when no branch can deliver
+   * there now. The minimum is not checked here: price.shortfall tells the caller.
+   * @param itemsSum items after discounts, without delivery (order-money.ts itemsSum)
    */
   async choose(
     organizationId: string,
     address: LatLng | null,
-    subtotal: number,
+    itemsSum: number,
   ): Promise<DeliveryChoiceResult> {
-    const [all, rules, settings, area] = await Promise.all([
+    const [all, zones, area, settings] = await Promise.all([
       this.branches.listActiveWithState(organizationId),
-      this.pricing.rulesByBranch(organizationId),
-      this.settings.get(organizationId),
-      this.area.forPricing(organizationId),
+      this.zones.forPricing(organizationId),
+      this.area.parts(organizationId),
+      this.deliverySettings.get(organizationId),
     ]);
-    const { candidate, rate } = chooseDeliveryBranch(
-      all.map((c) => ({ ...c, rules: rules.get(c.branch.id) ?? NO_RULES })),
+    const { candidate, zone, rawM } = chooseDelivery(
+      all.map((c) => ({ ...c, zones: zones.get(c.branch.id) ?? [] })),
       address,
       area,
     );
     const { id, title, address: branchAddress } = candidate.branch;
     return {
       branch: { id, title, address: branchAddress },
-      price: priceDelivery(
-        candidate.rules,
-        rate,
-        subtotal,
-        settings.deliveryPriceStep,
-        area?.defaultRule ?? null,
-      ),
+      zone,
+      pricingMode: settings.pricingMode,
+      price: deliveryFee({ settings, zone, rawM, itemsSum }),
     };
   }
 
@@ -83,7 +86,7 @@ export class DeliveryQuoteService {
   async quote(
     organizationId: string,
     address: LatLng,
-    subtotal: number,
+    itemsSum: number,
   ): Promise<DeliveryQuoteDto> {
     // Read fresh like POST /orders: a paused channel shows at once
     const org = await this.prisma.organization.findUnique({
@@ -99,7 +102,7 @@ export class DeliveryQuoteService {
 
     let choice: DeliveryChoiceResult;
     try {
-      choice = await this.choose(organizationId, address, subtotal);
+      choice = await this.choose(organizationId, address, itemsSum);
     } catch (e) {
       if (e instanceof AppException && isQuoteReason(e.code)) {
         const opensAt = e.details?.opensAt;
@@ -110,26 +113,18 @@ export class DeliveryQuoteService {
       }
       throw e;
     }
-    const { branch, price } = choice;
-    const enough = price.shortBy === 0;
+    const q = quoteOf(choice);
     return {
-      available: true,
-      canOrder: enough,
-      reason: enough ? null : 'min_order_not_reached',
-      opensAt: null,
-      branch,
-      rule: price.rule,
-      distanceKm: km(price.distanceKm),
-      deliveryFee: price.deliveryFee,
-      freeFrom: price.freeFrom,
-      minOrder: price.minOrder,
-      shortBy: price.shortBy,
+      available: q.shortfall === 0,
+      reason: q.shortfall === 0 ? null : 'min_order_not_reached',
+      ...q,
+      nextOpenAt: null,
     };
   }
 
   /**
-   * GET /branch/:id/delivery-pricing/check: what this branch charges for the address as the guest would get it
-   * from it (venue area, branch rules, venue default rule), hours and publication aside.
+   * Deprecated (wave 19, dropped in 23E): GET /branch/:id/delivery-pricing/check, what this branch charged by
+   * the wave 19 rules. Delivery v2 has POST /organization/:id/delivery-settings/check.
    */
   async check(
     organizationId: string,
@@ -186,21 +181,39 @@ export class DeliveryQuoteService {
 const isQuoteReason = (code: string): code is QuoteReason =>
   (QUOTE_REASONS as readonly string[]).includes(code);
 
+/** The quote fields of a choice: GET /delivery/quote and the details of 409 delivery_fee_changed. */
+export function quoteOf({ branch, zone, price }: DeliveryChoiceResult) {
+  return {
+    branchId: branch.id,
+    zoneId: zone.id,
+    distanceM: price.dM,
+    fee: price.fee,
+    feeBeforeFree: price.feeBeforeFree,
+    isFree: price.isFree,
+    freeFromSum: zone.freeFromSum,
+    freeRemaining: price.freeRemaining,
+    minOrderSum: zone.minOrderSum,
+    shortfall: price.shortfall,
+  };
+}
+
 function unavailable(
   reason: QuoteReason,
-  opensAt: string | null = null,
+  nextOpenAt: string | null = null,
 ): DeliveryQuoteDto {
   return {
     available: false,
-    canOrder: false,
     reason,
-    opensAt,
-    branch: null,
-    rule: null,
-    distanceKm: null,
-    deliveryFee: null,
-    freeFrom: null,
-    minOrder: null,
-    shortBy: 0,
+    branchId: null,
+    zoneId: null,
+    distanceM: null,
+    fee: null,
+    feeBeforeFree: null,
+    isFree: null,
+    freeFromSum: null,
+    freeRemaining: null,
+    minOrderSum: null,
+    shortfall: null,
+    nextOpenAt,
   };
 }

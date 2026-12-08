@@ -5863,6 +5863,8 @@
     },
     "/branch/{id}/delivery-pricing": {
       "get": {
+        "deprecated": true,
+        "description": "Wave 19, removed in 23E: no longer prices quotes or orders (delivery-settings and delivery-zones do)",
         "operationId": "BranchDeliveryPricingController_get",
         "parameters": [
           {
@@ -5917,6 +5919,8 @@
         "x-permission": "venue"
       },
       "put": {
+        "deprecated": true,
+        "description": "Wave 19, removed in 23E: no longer prices quotes or orders (delivery-settings and delivery-zones do)",
         "operationId": "BranchDeliveryPricingController_replace",
         "parameters": [
           {
@@ -5986,6 +5990,8 @@
     },
     "/branch/{id}/delivery-pricing/check": {
       "get": {
+        "deprecated": true,
+        "description": "Wave 19, removed in 23E: no longer prices quotes or orders (delivery-settings and delivery-zones do)",
         "operationId": "BranchDeliveryPricingController_check",
         "parameters": [
           {
@@ -6301,7 +6307,7 @@
             }
           },
           "400": {
-            "description": "validation_error, or invalid_settings with fields[]: unknown_region, duplicate, polygon, outside_bounds, self_intersection, array_max_size (parts), required (defaultRule)",
+            "description": "validation_error, or invalid_settings with fields[]: unknown_region, duplicate, polygon, outside_bounds, self_intersection, array_max_size (parts)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6366,7 +6372,7 @@
             "access-token": []
           }
         ],
-        "summary": "Replace the venue delivery area: parts ({ source: region, code } or { source: custom, polygon }) and the default price; no parts removes the area. JSON body up to 1 MB (delivery-area.body.ts)",
+        "summary": "Replace the venue delivery area: parts ({ source: region, code } or { source: custom, polygon }); no parts removes the area. defaultRule (wave 19) is optional and no longer prices anything (dropped in 23E). JSON body up to 1 MB (delivery-area.body.ts)",
         "tags": [
           "Organization"
         ],
@@ -6504,6 +6510,782 @@
         "summary": "Geometry of one region (rings, even-odd)",
         "tags": [
           "Delivery"
+        ],
+        "x-permission": "venue"
+      }
+    },
+    "/organization/{id}/delivery-settings": {
+      "get": {
+        "operationId": "DeliverySettingsController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliverySettingsViewDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid owner token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The user has no organization, or the role lacks the venue permission (operators)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not your organization (any other id looks missing)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Delivery pricing of the venue: mode and its parameters, rounding step, distance coefficient",
+        "tags": [
+          "Organization"
+        ],
+        "x-permission": "venue"
+      },
+      "put": {
+        "operationId": "DeliverySettingsController_replace",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliverySettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliverySettingsViewDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validation_error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid owner token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The user has no organization, or the role lacks the venue permission (operators)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not your organization (any other id looks missing)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "zone_price_required: mode zone or zone_distance while active zones have no price (details.zoneIds)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Replace the delivery pricing of the venue (every field); takes effect for the next quote and order",
+        "tags": [
+          "Organization"
+        ],
+        "x-permission": "venue"
+      }
+    },
+    "/organization/{id}/delivery-settings/check": {
+      "post": {
+        "operationId": "DeliverySettingsController_check",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryFeeCheckDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryFeeBreakdownDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validation_error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid owner token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The user has no organization, or the role lacks the venue permission (operators)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not your organization (any other id looks missing)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Price calculator: the price for a straight-line distance and an items sum, with every step of the formula; settings and zone from the body or the saved settings and no zone limits. Writes nothing",
+        "tags": [
+          "Organization"
+        ],
+        "x-permission": "venue"
+      }
+    },
+    "/branch/{id}/delivery-zones": {
+      "get": {
+        "operationId": "DeliveryZoneController_list",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryZonesViewDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid owner token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role lacks the venue permission (operators)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not your branch or no such zone (another venue looks missing)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Delivery zones of the branch in their order, with warnings",
+        "tags": [
+          "Branch"
+        ],
+        "x-permission": "venue"
+      },
+      "post": {
+        "operationId": "DeliveryZoneController_create",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryZoneInputDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The whole list of the branch with the new zone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryZonesViewDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validation_error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid owner token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role lacks the venue permission (operators)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not your branch or no such zone (another venue looks missing)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "delivery_zone_limit: the branch has 20 zones",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "delivery_zone_invalid_polygon (fields[].code: too_few_points, too_many_points, invalid_point, outside_uzbekistan, self_intersection, whole_area_exists), zone_price_required (an active zone without a price in mode zone or zone_distance), delivery_enabled_without_zone (the last active zone of a delivering branch)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Add a zone at the bottom of the list (polygon null = the whole venue delivery area); at most 20 per branch",
+        "tags": [
+          "Branch"
+        ],
+        "x-permission": "venue"
+      }
+    },
+    "/branch/{id}/delivery-zones/order": {
+      "put": {
+        "operationId": "DeliveryZoneController_reorder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryZoneOrderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryZonesViewDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validation_error (ids: mismatch)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid owner token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role lacks the venue permission (operators)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not your branch or no such zone (another venue looks missing)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Order of the zones: every zone id of the branch once, top first (the top one wins where zones overlap)",
+        "tags": [
+          "Branch"
+        ],
+        "x-permission": "venue"
+      }
+    },
+    "/branch/{id}/delivery-zones/{zoneId}": {
+      "put": {
+        "operationId": "DeliveryZoneController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "zoneId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryZoneInputDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryZonesViewDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validation_error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid owner token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role lacks the venue permission (operators)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not your branch or no such zone (another venue looks missing)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "delivery_zone_invalid_polygon (fields[].code: too_few_points, too_many_points, invalid_point, outside_uzbekistan, self_intersection, whole_area_exists), zone_price_required (an active zone without a price in mode zone or zone_distance), delivery_enabled_without_zone (the last active zone of a delivering branch)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Replace a zone (every field)",
+        "tags": [
+          "Branch"
+        ],
+        "x-permission": "venue"
+      },
+      "delete": {
+        "operationId": "DeliveryZoneController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "zoneId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryZonesViewDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid owner token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role lacks the venue permission (operators)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not your branch or no such zone (another venue looks missing)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "delivery_enabled_without_zone: the last active zone of a delivering branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Delete a zone",
+        "tags": [
+          "Branch"
         ],
         "x-permission": "venue"
       }
@@ -8909,6 +9691,10 @@
           "item_unavailable",
           "price_changed",
           "delivery_fee_changed",
+          "zone_price_required",
+          "delivery_zone_limit",
+          "delivery_zone_invalid_polygon",
+          "delivery_enabled_without_zone",
           "min_order_not_reached",
           "out_of_delivery_zone",
           "fulfillment_unavailable",
@@ -13210,7 +13996,7 @@
           },
           "expectedDeliveryFee": {
             "type": "number",
-            "description": "delivery: the fee the guest saw (GET /delivery/quote). Differs from the current rules → 409 delivery_fee_changed"
+            "description": "Required for delivery (400 validation_error without it): the fee the guest saw (GET /delivery/quote `fee`). Differs from the price the server counts → 409 delivery_fee_changed with the new quote in details. Ignored for pickup"
           },
           "cashChangeFrom": {
             "type": "number",
@@ -14430,8 +15216,9 @@
           "acceptsPickup": {
             "type": "boolean"
           },
-          "acceptsDelivery": {
-            "type": "boolean"
+          "deliveryEnabled": {
+            "type": "boolean",
+            "description": "Delivery from this branch (docs/DELIVERY.md, section 2); true needs at least one active delivery zone (422 delivery_enabled_without_zone)"
           }
         },
         "required": [
@@ -14473,8 +15260,9 @@
           "acceptsPickup": {
             "type": "boolean"
           },
-          "acceptsDelivery": {
-            "type": "boolean"
+          "deliveryEnabled": {
+            "type": "boolean",
+            "description": "Delivery from this branch (docs/DELIVERY.md, section 2); true needs at least one active delivery zone (422 delivery_enabled_without_zone)"
           }
         }
       },
@@ -14783,35 +15571,12 @@
           "shortBy"
         ]
       },
-      "QuoteBranchDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "address": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "address"
-        ]
-      },
       "DeliveryQuoteDto": {
         "type": "object",
         "properties": {
           "available": {
             "type": "boolean",
-            "description": "A branch delivers to the address now (the minimum aside)"
-          },
-          "canOrder": {
-            "type": "boolean",
-            "description": "available and the subtotal reaches the minimum"
+            "description": "The order can be placed with this address and items sum (reason is null)"
           },
           "reason": {
             "type": "string",
@@ -14826,71 +15591,83 @@
               "min_order_not_reached"
             ],
             "nullable": true,
-            "description": "Error code (docs/ERRORS.md) explaining why the order cannot be placed; null when canOrder"
+            "description": "Error code (docs/ERRORS.md) explaining why not; with min_order_not_reached the price fields are filled"
           },
-          "opensAt": {
+          "branchId": {
             "type": "string",
             "nullable": true,
-            "description": "With branch_closed: the earliest opening, ISO 8601 with date and offset (null: none in 7 days)"
+            "format": "uuid"
           },
-          "branch": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/QuoteBranchDto"
-              }
-            ]
-          },
-          "rule": {
+          "zoneId": {
             "type": "string",
-            "enum": [
-              "zone",
-              "distance",
-              "default"
-            ],
             "nullable": true,
-            "description": "zone or distance: the branch rule; default: the venue default price (an address in the venue area no branch rule covers)"
+            "format": "uuid"
           },
-          "distanceKm": {
+          "distanceM": {
             "type": "number",
             "nullable": true,
-            "example": 3.21
+            "example": 5200,
+            "description": "Straight line x the venue coefficient, metres"
           },
-          "deliveryFee": {
+          "fee": {
             "type": "number",
             "nullable": true,
-            "example": 12000,
-            "description": "Rounded up to the venue step, 0 when free; send it as expectedDeliveryFee"
+            "example": 13000,
+            "description": "Price to pay, 0 when free; send it as expectedDeliveryFee"
           },
-          "freeFrom": {
+          "feeBeforeFree": {
+            "type": "number",
+            "nullable": true,
+            "example": 13000,
+            "description": "Price before the free threshold"
+          },
+          "isFree": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Shown as \"Бесплатно\", not \"0 сум\""
+          },
+          "freeFromSum": {
             "type": "number",
             "nullable": true,
             "example": 150000
           },
-          "minOrder": {
+          "freeRemaining": {
+            "type": "number",
+            "nullable": true,
+            "example": 50000,
+            "description": "How much more to order for free delivery; null when the zone is never free"
+          },
+          "minOrderSum": {
             "type": "number",
             "nullable": true,
             "example": 50000
           },
-          "shortBy": {
+          "shortfall": {
             "type": "number",
+            "nullable": true,
             "example": 0,
-            "description": "How much the subtotal misses"
+            "description": "How much the items sum misses to minOrderSum"
+          },
+          "nextOpenAt": {
+            "type": "string",
+            "nullable": true,
+            "description": "With branch_closed: the earliest opening, ISO 8601 with date and offset (null: none in 7 days)"
           }
         },
         "required": [
           "available",
-          "canOrder",
           "reason",
-          "opensAt",
-          "branch",
-          "rule",
-          "distanceKm",
-          "deliveryFee",
-          "freeFrom",
-          "minOrder",
-          "shortBy"
+          "branchId",
+          "zoneId",
+          "distanceM",
+          "fee",
+          "feeBeforeFree",
+          "isFree",
+          "freeFromSum",
+          "freeRemaining",
+          "minOrderSum",
+          "shortfall",
+          "nextOpenAt"
         ]
       },
       "PublicDeliveryAreaDto": {
@@ -15274,6 +16051,429 @@
           "bbox",
           "version",
           "rings"
+        ]
+      },
+      "DeliverySettingsViewDto": {
+        "type": "object",
+        "properties": {
+          "pricingMode": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "zone",
+              "distance",
+              "zone_distance"
+            ],
+            "description": "fixed: fixedPrice; zone: the zone price; distance: basePrice + per km; zone_distance: the zone price + per km"
+          },
+          "fixedPrice": {
+            "type": "number",
+            "example": 10000,
+            "description": "UZS, mode fixed"
+          },
+          "basePrice": {
+            "type": "number",
+            "example": 8000,
+            "description": "UZS, mode distance"
+          },
+          "includedKm": {
+            "type": "number",
+            "example": 3,
+            "description": "Whole km included in the base price (modes distance, zone_distance)"
+          },
+          "perKmPrice": {
+            "type": "number",
+            "example": 2000,
+            "description": "UZS for every km over includedKm, counted per metre, then the total is rounded up"
+          },
+          "roundingStep": {
+            "type": "number",
+            "enum": [
+              100,
+              500,
+              1000
+            ],
+            "example": 1000
+          },
+          "distanceCoeffPermille": {
+            "type": "number",
+            "example": 1300,
+            "minimum": 1000,
+            "maximum": 2000,
+            "description": "Straight line x this / 1000 (1.3 by default)"
+          }
+        },
+        "required": [
+          "pricingMode",
+          "fixedPrice",
+          "basePrice",
+          "includedKm",
+          "perKmPrice",
+          "roundingStep",
+          "distanceCoeffPermille"
+        ]
+      },
+      "DeliverySettingsDto": {
+        "type": "object",
+        "properties": {
+          "pricingMode": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "zone",
+              "distance",
+              "zone_distance"
+            ],
+            "description": "fixed: fixedPrice; zone: the zone price; distance: basePrice + per km; zone_distance: the zone price + per km"
+          },
+          "fixedPrice": {
+            "type": "number",
+            "example": 10000,
+            "description": "UZS, mode fixed"
+          },
+          "basePrice": {
+            "type": "number",
+            "example": 8000,
+            "description": "UZS, mode distance"
+          },
+          "includedKm": {
+            "type": "number",
+            "example": 3,
+            "description": "Whole km included in the base price (modes distance, zone_distance)"
+          },
+          "perKmPrice": {
+            "type": "number",
+            "example": 2000,
+            "description": "UZS for every km over includedKm, counted per metre, then the total is rounded up"
+          },
+          "roundingStep": {
+            "type": "number",
+            "enum": [
+              100,
+              500,
+              1000
+            ],
+            "example": 1000
+          },
+          "distanceCoeffPermille": {
+            "type": "number",
+            "example": 1300,
+            "minimum": 1000,
+            "maximum": 2000,
+            "description": "Straight line x this / 1000 (1.3 by default)"
+          }
+        },
+        "required": [
+          "pricingMode",
+          "fixedPrice",
+          "basePrice",
+          "includedKm",
+          "perKmPrice",
+          "roundingStep",
+          "distanceCoeffPermille"
+        ]
+      },
+      "CheckZoneDto": {
+        "type": "object",
+        "properties": {
+          "price": {
+            "type": "number",
+            "nullable": true,
+            "example": 10000
+          },
+          "minOrderSum": {
+            "type": "number",
+            "nullable": true,
+            "example": 50000
+          },
+          "freeFromSum": {
+            "type": "number",
+            "nullable": true,
+            "example": 150000
+          }
+        }
+      },
+      "DeliveryFeeCheckDto": {
+        "type": "object",
+        "properties": {
+          "distanceM": {
+            "type": "number",
+            "example": 4000,
+            "description": "Straight-line distance in metres; the coefficient is applied as for a guest"
+          },
+          "itemsSum": {
+            "type": "number",
+            "example": 100000,
+            "description": "Items sum after discounts, UZS"
+          },
+          "settings": {
+            "description": "Settings to try before saving them; the saved ones when omitted",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DeliverySettingsDto"
+              }
+            ]
+          },
+          "zone": {
+            "$ref": "#/components/schemas/CheckZoneDto"
+          }
+        },
+        "required": [
+          "distanceM",
+          "itemsSum"
+        ]
+      },
+      "DeliveryFeeBreakdownDto": {
+        "type": "object",
+        "properties": {
+          "rawM": {
+            "type": "number",
+            "example": 4000,
+            "description": "Straight line, metres"
+          },
+          "dM": {
+            "type": "number",
+            "example": 5200,
+            "description": "After the coefficient, metres"
+          },
+          "extraM": {
+            "type": "number",
+            "example": 2200,
+            "description": "Metres over includedKm"
+          },
+          "extra": {
+            "type": "number",
+            "example": 4400,
+            "description": "Surcharge for extraM, UZS"
+          },
+          "base": {
+            "type": "number",
+            "example": 12400,
+            "description": "Price before rounding"
+          },
+          "feeBeforeFree": {
+            "type": "number",
+            "example": 13000
+          },
+          "fee": {
+            "type": "number",
+            "example": 13000,
+            "description": "0 when free"
+          },
+          "isFree": {
+            "type": "boolean"
+          },
+          "freeRemaining": {
+            "type": "number",
+            "nullable": true,
+            "example": 50000
+          },
+          "shortfall": {
+            "type": "number",
+            "example": 0
+          },
+          "orderable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rawM",
+          "dM",
+          "extraM",
+          "extra",
+          "base",
+          "feeBeforeFree",
+          "fee",
+          "isFree",
+          "freeRemaining",
+          "shortfall",
+          "orderable"
+        ]
+      },
+      "DeliveryZoneViewDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "polygon": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "nullable": true,
+            "description": "null = the whole venue delivery area"
+          },
+          "position": {
+            "type": "number",
+            "description": "0 = top of the list"
+          },
+          "price": {
+            "type": "number",
+            "nullable": true
+          },
+          "minOrderSum": {
+            "type": "number",
+            "nullable": true
+          },
+          "freeFromSum": {
+            "type": "number",
+            "nullable": true
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "polygon",
+          "position",
+          "price",
+          "minOrderSum",
+          "freeFromSum",
+          "isActive"
+        ]
+      },
+      "DeliveryZoneWarningDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "zones_overlap",
+              "zone_outside_area",
+              "no_delivery_area"
+            ],
+            "description": "zones_overlap: two active drawn zones share ground (the higher one wins there); zone_outside_area: a zone reaches beyond the venue delivery area (that part is not served); no_delivery_area: the venue has no delivery area, nothing is served"
+          },
+          "zoneIds": {
+            "description": "zones_overlap",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "zoneId": {
+            "type": "string",
+            "description": "zone_outside_area"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "DeliveryZonesViewDto": {
+        "type": "object",
+        "properties": {
+          "branchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deliveryEnabled": {
+            "type": "boolean"
+          },
+          "zones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryZoneViewDto"
+            }
+          },
+          "warnings": {
+            "description": "Never block saving",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryZoneWarningDto"
+            }
+          }
+        },
+        "required": [
+          "branchId",
+          "deliveryEnabled",
+          "zones",
+          "warnings"
+        ]
+      },
+      "DeliveryZoneInputDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Центр",
+            "description": "Defaults to \"Вся зона доставки\" without a polygon and \"Зона N\" otherwise"
+          },
+          "polygon": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "nullable": true,
+            "example": [
+              [
+                41.3,
+                69.2
+              ],
+              [
+                41.3,
+                69.3
+              ],
+              [
+                41.35,
+                69.25
+              ]
+            ],
+            "description": "One open ring [[lat, lng], ...], 3-500 points inside Uzbekistan, not crossing itself; null = the whole venue delivery area (at most one per branch)"
+          },
+          "price": {
+            "type": "number",
+            "nullable": true,
+            "example": 10000,
+            "description": "UZS; required for an active zone in modes zone and zone_distance"
+          },
+          "minOrderSum": {
+            "type": "number",
+            "nullable": true,
+            "example": 50000,
+            "description": "Minimum items sum; null or 0 = none (stored as null)"
+          },
+          "freeFromSum": {
+            "type": "number",
+            "nullable": true,
+            "example": 150000,
+            "description": "Items sum from which delivery is free; null = never"
+          },
+          "isActive": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "polygon"
+        ]
+      },
+      "DeliveryZoneOrderDto": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "ids"
         ]
       },
       "CreateCategoryDto": {

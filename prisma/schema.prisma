@@ -77,7 +77,10 @@ model branch {
   sort_order      Int      @default(0)
   timezone        String   @default("Asia/Tashkent")
   accepts_pickup   Boolean @default(true)
+  // Wave 19, not read any more (dropped in 23E); delivery_enabled replaces it
   accepts_delivery Boolean @default(true)
+  // Delivery from this branch (docs/DELIVERY.md, section 2): needs at least one active zone
+  delivery_enabled Boolean @default(false)
 
   // Buyurtma xabarnomalari yuboriladigan Telegram guruh/chat (bot a'zo bo'lishi shart)
   telegram_chat_id String?
@@ -90,6 +93,7 @@ model branch {
   orders          customer_order[]
   delivery_zones    branch_delivery_zone[]
   delivery_distance branch_delivery_distance?
+  zones             delivery_zone[]
   pos_link          pos_branch_link?
   pos_stop_items    pos_stop_item[]
 
@@ -350,6 +354,15 @@ model customer_order {
   subtotal        Int
   // Delivery fee fixed when the order was placed (0 for pickup and free delivery)
   delivery_fee    Int      @default(0)
+  // Delivery price snapshot (docs/DELIVERY.md, section 6); null on orders placed before wave 23 and on pickup.
+  // No foreign key: the snapshot outlives the zone
+  delivery_zone_id         String?
+  zone_name                String?
+  pricing_mode             DeliveryPricingMode?
+  // Straight line x coefficient, metres
+  distance_m               Int?
+  delivery_fee_before_free Int?
+  free_applied             Boolean?
   discount        Int      @default(0)
   total           Int
 
@@ -702,6 +715,7 @@ model organization {
   domains           tenant_domain[]
   // Venue delivery area (delivery/models/delivery-area.prisma)
   delivery_area       delivery_area?
+  delivery_settings   delivery_settings?
   delivery_area_parts delivery_area_part[]
   additional_product_groups additional_product_group[]
   // Tenant ichidagi buyurtma raqami hisoblagichi (atomik UPDATE ... RETURNING)
@@ -1472,6 +1486,62 @@ model delivery_area_part {
 enum DeliveryAreaSource {
   region
   custom
+}
+// Delivery v2 (docs/DELIVERY.md, sections 2-5): one pricing mode per venue and zones per branch. An address is
+// served when it is inside the venue delivery area (delivery_area) and inside an active zone of a branch with
+// delivery enabled. Sums are whole UZS, distances whole metres.
+
+// Pricing of the venue (one row per organization). Created at signup with the platform defaults
+// (organization/domain/platform-defaults.ts); the code never substitutes values for a missing row.
+model delivery_settings {
+  organization_id String       @id
+  organization    organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
+
+  pricing_mode            DeliveryPricingMode
+  // Mode fixed
+  fixed_price             Int
+  // Mode distance
+  base_price              Int
+  // Modes distance and zone_distance: km included in the base price, then per_km_price for every km over it
+  included_km             Int
+  per_km_price            Int
+  // Fees are rounded up to this step: 100, 500 or 1000
+  rounding_step           Int
+  // Straight line x coefficient / 1000 (1000-2000)
+  distance_coeff_permille Int
+
+  updated_at DateTime @updatedAt
+}
+
+enum DeliveryPricingMode {
+  fixed
+  zone
+  distance
+  zone_distance
+}
+
+// A delivery zone of a branch. polygon null = "the whole venue delivery area" (at most one per branch: partial
+// unique index in the migration). Overlapping zones of one branch: the lowest position wins.
+model delivery_zone {
+  id        String @id @default(uuid())
+  branch_id String
+  branch    branch @relation(fields: [branch_id], references: [id], onDelete: Cascade)
+
+  name          String
+  // One open ring [[lat, lng], ...], 3-500 points; null = the whole delivery area
+  polygon       Json?
+  position      Int
+  // Modes zone and zone_distance; required there for an active zone
+  price         Int?
+  // Null = no minimum / never free
+  min_order_sum Int?
+  free_from_sum Int?
+  is_active     Boolean
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([branch_id, position])
 }
 // Web push subscription of a staff member's browser (docs/API.md, "Web push сотрудникам"). One row per push
 // endpoint: the browser that subscribes again (or another staff member signing in on it) takes the row over.

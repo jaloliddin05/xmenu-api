@@ -50,8 +50,8 @@ Env: см. `.env.example` (полный; тест сверяет его со с�
 и отключение операторов), `tenant` (`TenantGuard`, `TenantService`: тенант по id; `GET /tenant/by-slug`,
 `GET /tenant/config` в `TenantConfigModule`), `organization` (+ настройки заведения), `user`, `employee` (не
 используется), `branch`, `category`, `product` (+ группы допов), `menu` (публичный), `customer` (+ адреса),
-`order` (state machine, очереди, уведомления), `delivery` (общая зона доставки заведения и справочник областей,
-правила цены доставки филиалов, расчёт для корзины и заказа), `courier` (свои курьеры: смены и сверка наличных, назначение, бот курьера, таймеры доставки, оплата курьерам,
+`order` (state machine, очереди, уведомления), `delivery` (настройки цены заведения, зоны филиалов, граница доставки
+заведения и справочник областей, расчёт для корзины и заказа; устаревшие правила филиалов волны 19 до 23E), `courier` (свои курьеры: смены и сверка наличных, назначение, бот курьера, таймеры доставки, оплата курьерам,
 провайдеры доставки), `report` (отчёты доставки для владельца), `payment` (Click, Payme, ключи тенанта, возвраты),
 `sms` (провайдеры eskiz, devsms, telegram, console; раздел «SMS»), `telegram` (боты заведений: `TelegramBotService`, `TelegramClient`,
 `/telegram-bot`), `tenant-domain` (свои домены заведения, `/organization/:id/domains`), `file`, `translation`, `application`,
@@ -71,7 +71,8 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   (кэш 30 с, `invalidate(id)`), `TenantGuard` по `X-Tenant-Id`. Slug в заголовке → `tenant_not_found` без запроса в БД.
   Запасного пути по slug нет. Вебхуки оплаты по id: `payments/click/:tenantId`, `payments/payme/:tenantId`.
 - `GET /tenant/by-slug/:slug` → `{ id, slug }` (только активные). `GET /tenant/config` → публичный конфиг
-  (`tenant-config.service.ts`): незаполненное `null`, `delivery` в режимах только если у доставляющего филиала есть правила цены (`fulfillmentModes`).
+  (`tenant-config.service.ts`): незаполненное `null`, `delivery` в режимах только при границе заведения и филиале с
+  `delivery_enabled` и активной зоной (`fulfillmentModes`), `map.center` от активных зон (`deliveryMapZones`).
 - `GET /tenant/by-host/:host` → `{ id, slug, name, primaryDomain }` (`TenantService.findActiveByHost`): хост
   нормализуется (`tenant/host.ts`: регистр, порт, точка в конце, IDN → punycode); `{slug}.{PLATFORM_DOMAIN}` ровно с
   одной меткой разбирается по slug без таблицы, любой другой хост только через подтверждённый `tenant_domain`
@@ -90,7 +91,8 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   Новый платформенный поддомен по-прежнему надо добавить в `RESERVED_SLUGS`; свои домены под `PLATFORM_DOMAIN`
   запрещены целиком.
 - Кэш тенанта (30 с, в памяти процесса) сбрасывают `PUT /organization/:id/settings`, `PUT` и `DELETE
-  /organization/:id`; кэш настроек заказа сбрасывает `PUT /order-settings`. Другие процессы API видят старое до 30 с.
+  /organization/:id` и любые записи доставки (`DeliveryChangeNotifier`: настройки, зоны, граница); кэш настроек заказа
+  сбрасывает `PUT /order-settings`. Другие процессы API видят старое до 30 с.
 - Публичные ответы только через маппер или DTO со списком полей, не строкой БД: `GET /tenant/config`, `GET /menu`
   собираются мапперами и DTO, `toStaffUser` для владельца. Новый публичный эндпоинт делай так же.
 - Slug: `organization/domain/slug.ts` (`slugify`: кириллица ru/uz транслитерируется, случайный `venue-xxxxxx` только если
@@ -102,9 +104,10 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
 - Платёжные ключи и токены ботов шифруются AES-256-GCM (`PAYMENT_CONFIG_KEY`). Потеря ключа: все вводят заново.
 
 ## Настройки заведения
-- `organization_settings` (бренд, валюта, языки, контакты, карта) и `organization_order_settings` (минимум самовывоза,
-  шаг округления цены доставки, способ доставки `courier_mode`, тайм-ауты): по одной строке на заведение, обе создаются в `OrganizationService.create` при регистрации
-  значениями из `organization/domain/platform-defaults.ts`. У колонок нет `DEFAULT` в БД.
+- `organization_settings` (бренд, валюта, языки, контакты, карта), `organization_order_settings` (минимум самовывоза,
+  способ доставки `courier_mode`, тайм-ауты; `delivery_price_step` волны 19 устарел) и `delivery_settings` (цена
+  доставки, раздел «Стоимость доставки»): по одной строке на заведение, все создаются в `OrganizationService.create` при
+  регистрации значениями из `organization/domain/platform-defaults.ts`. У колонок нет `DEFAULT` в БД.
 - Чтение не подставляет значения: нет строки → `settings_missing` (500) с логом. Исключение — тема:
   `PLATFORM_THEME` (`platform-defaults.ts`, 9 нейтральных цветов; `serviceArea` без цвета владельца = его `brand`) и
   `resolveTheme()` дают полную `theme` в
@@ -155,45 +158,56 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
 - Часы считает `branch/domain/branch-hours.ts` (одна функция для `GET /branches` и `POST /orders`). Филиал без
   расписания закрыт: `isOpen: false`, `opensAt: null`, заказ → `422 branch_hours_not_set`. `GET /branches` и `details.opensAt` у `branch_closed` отдают `opensAt` как ISO
   8601 с датой и поясом филиала (`opensAtIso`); при доставке ближайшее открытие выбирается по моменту времени. Круглосуточно: `is24h`
-  на всех семи днях. Выбор филиала для заказа: `order/domain/branch-choice.ts` (`choosePickupBranch`,
-  `chooseDeliveryBranch`).
+  на всех семи днях. Выбор филиала самовывоза: `order/domain/branch-choice.ts` (`choosePickupBranch`); доставки:
+  `delivery/domain/delivery-choice.ts` (`chooseDelivery`, раздел «Стоимость доставки»).
+- `branch.delivery_enabled`: доставка с филиала; включается только при активной зоне (`422
+  delivery_enabled_without_zone`), запись зон и включение идут под блокировкой строки филиала (`FOR UPDATE` в
+  `BranchService.update` и `DeliveryZoneService`; гонку проверяет `delivery-zone.db.spec.ts`). `accepts_delivery`
+  волны 19 больше не читается (удаляется в 23E).
 
 ## Стоимость доставки
-Контракт: `docs/API.md`, «Стоимость доставки»; спецификация `../docs/DELIVERY.md`.
-- Общая зона заведения (`delivery/models/delivery-area.prisma`): `delivery_area` (цена по умолчанию, одна строка на
-  заведение, есть только вместе с частями) и `delivery_area_part` (`position`, `source` `region`|`custom`,
-  `region_code`, `catalog_version`, `geometry` — кольца). Часть = кольца, попадание even-odd
-  (`delivery/domain/geometry.ts`: `pointInRings`, `selfIntersects`, `ringsIntersect` — одна реализация для рантайма и
-  скрипта справочника); правила и проверки частей `delivery/domain/delivery-area.ts`. Зоны филиалов остаются одним
-  кольцом на старом `pointInPolygon`. `DeliveryAreaService`: `GET/PUT /organization/:id/delivery-area` (замена
-  целиком под `FOR UPDATE` строки заведения, проверки `invalid_settings`), `forPricing`, `GET /delivery/area` гостю
-  (5 знаков, `attribution` OSM при части-области, `Cache-Control: public, max-age=300`, `Vary: X-Tenant-Id`, ETag
-  Express; ревалидацию сохранение не ставит). JSON до 256 КБ
-  только на этом пути (`delivery/delivery-area.body.ts`, парсер в `infra/errors/configure.ts`).
+Контракт: `docs/API.md`, «Стоимость доставки»; спецификация `../docs/DELIVERY.md` (доставка v2, волна 23).
+- Модели `delivery/models/delivery-v2.prisma`: `delivery_settings` (одна строка на заведение, создаётся при регистрации
+  `PLATFORM_DELIVERY_SETTINGS`; режим `fixed`/`zone`/`distance`/`zone_distance`, `fixed_price`, `base_price`,
+  `included_km`, `per_km_price`, `rounding_step` 100/500/1000, `distance_coeff_permille` 1000–2000) и `delivery_zone`
+  (зона филиала: одно кольцо `[[lat, lng]]` 3–500 точек или `polygon = NULL` = «Вся зона доставки», не больше одной на
+  филиал — частичный уникальный индекс в миграции; `position`, `price` (нужна активной зоне в режимах с ценой зоны),
+  `min_order_sum`, `free_from_sum`, `is_active`). Снимок в `customer_order`: `delivery_zone_id` (без FK), `zone_name`,
+  `pricing_mode`, `distance_m`, `delivery_fee_before_free`, `free_applied`; `delivery_fee` по-прежнему итог (iiko).
+- Чистые функции (только целые: метры и сумы): `delivery/domain/delivery-fee.ts` (`deliveryFee`, `haversineM`,
+  формула раздела 5), `delivery-choice.ts` (`chooseDelivery`, шаги 0–5 раздела 4: граница заведения → филиалы с
+  `delivery_enabled` и активной зоной → зона по `position` → открытые → ближайший, ничья по `id`),
+  `delivery-zone-rules.ts` (проверки контура, лимит 20, предупреждения `zones_overlap`, `zone_outside_area`,
+  `no_delivery_area`). Попадание в зону и в границу одной функцией `pointInRings` (`geometry.ts`): точка на ребре
+  внутри, дальше even-odd.
+- Сервисы: `DeliverySettingsService` (`GET/PUT /organization/:id/delivery-settings`, калькулятор `…/check`),
+  `DeliveryZoneService` (`/branch/:id/delivery-zones`, запись под `FOR UPDATE` строки филиала), `DeliveryQuoteService`
+  (`choose` для `POST /orders` и `quote` для `GET /delivery/quote`: один путь; `quoteOf` даёт поля ответа и `details`
+  у `409 delivery_fee_changed`). После любой записи настроек, зон и границы `DeliveryChangeNotifier`: сброс кэша
+  тенанта и ревалидация `route: 'organization'` и `'branches'`; событие для экранов шлёт `LiveMutationInterceptor`.
+- `POST /orders` доставки: `expectedDeliveryFee` обязателен (DTO), сервер пересчитывает и при расхождении отвечает
+  `409 delivery_fee_changed`; минимум — `min_order_sum` зоны; сумма для порогов `itemsSum` (`order-money.ts`,
+  `subtotal − discount`).
+- Граница заведения (`delivery/models/delivery-area.prisma`): `delivery_area` (строка-признак; ценовые колонки
+  волны 19 устарели и удаляются в 23E, без `defaultRule` пишутся нули) и `delivery_area_part` (`position`, `source`
+  `region`|`custom`, `region_code`, `catalog_version`, `geometry` — кольца). Правила и проверки частей
+  `delivery/domain/delivery-area.ts`. `DeliveryAreaService`: `GET/PUT /organization/:id/delivery-area` (замена
+  целиком под `FOR UPDATE` строки заведения, проверки `invalid_settings`), `parts` (кольца для выбора и предупреждений),
+  `GET /delivery/area` гостю (5 знаков, `attribution` OSM при части-области, `Cache-Control: public, no-cache`, `Vary:
+  X-Tenant-Id`, ETag Express). JSON до 256 КБ только на этом пути (`delivery/delivery-area.body.ts`, парсер в
+  `infra/errors/configure.ts`).
 - Справочник областей: `delivery/regions/uz-regions.json` (14 областей ISO 3166-2:UZ, OSM, ODbL; `RegionCatalog`
-  читает при первом обращении, в сборку его кладёт `assets` в `nest-cli.json`). Область в зоне — копия геометрии с
-  `catalog_version`, обновление справочника сохранённые зоны не меняет. Пересборка: `scripts/delivery-regions/`
+  читает при первом обращении, в сборку его кладёт `assets` в `nest-cli.json`). Область в границе — копия геометрии с
+  `catalog_version`, обновление справочника сохранённые границы не меняет. Пересборка: `scripts/delivery-regions/`
   (README там же: источник, параметры, проверки), результат коммитится, `uz-regions.spec.ts` проверяет его. Справочник
   собирается только этим скриптом и только с общими границами (одна топология в `mapshaper`: общая граница соседей
   упрощается один раз, допуск на ней меньший из двух; дыры UZ-TO — сами кольца UZ-TK); по отдельности области не
   упрощаются (щели и наложения).
-- Порядок расчёта (`order/domain/branch-choice.ts`, `chooseDeliveryBranch(all, address, area)`): зона задана и адрес
-  вне → `out_of_delivery_zone`; правила филиалов внутри зоны, ближайший открытый из покрывающих (только закрытые →
-  `branch_closed`/`branch_hours_not_set`); никто не покрывает → ближайший открытый доставляющий по цене по умолчанию
-  (`rule: 'default'`, `priceDelivery(..., defaultRule)`); зоны нет → как раньше. Пункт чеклиста `delivery_pricing`
-  = зона задана (`deliveryAreaIsSet`); `tenant-config` считает доставку настроенной при зоне или правилах филиала.
-  `map.deliveryZones` в `/tenant/config` устарело (гость читает `GET /delivery/area`).
-- Правила у филиала: `branch_delivery_zone` (многоугольники по `position`, первая содержащая адрес побеждает) и
-  `branch_delivery_distance` (необязательное правило по расстоянию по прямой). Нет ни того, ни другого: филиал не
-  доставляет. Расчёт чистыми функциями `branch/domain/delivery-pricing.ts` (зона → расстояние до `max_km` включительно
-  → нет; начатый км сверх включённых; `free_from` → 0; округление вверх до `delivery_price_step` заведения).
-- Модуль `delivery`: `DeliveryPricingService` (`GET/PUT /branch/:id/delivery-pricing`, чужой филиал 404),
-  `DeliveryQuoteService` (`choose` для `POST /orders`, `quote` для `GET /delivery/quote`, `check` для владельца: как
-  гость получил бы цену от этого филиала, `branchRateFor`: `inArea`, правило филиала или `default`). Корзина
-  и заказ идут одним путём, цена фиксируется в `customer_order.delivery_fee`; клиент шлёт `expectedDeliveryFee`, при
-  расхождении `409 delivery_fee_changed`.
-- Филиал доставки: открытые, с `accepts_delivery`, покрывающие адрес по своим правилам (или любой доставляющий по
-  цене по умолчанию в пробеле зоны); ближайший по прямой. `branchId` в заказе доставки не учитывается.
+- Чеклист `delivery_pricing` (`organization/domain/publication.ts`): граница задана и в режимах с ценой зоны у каждой
+  активной зоны есть цена (`unpricedActiveZones`); `not_required`, если ни у одного филиала доставка не включена.
+- Устарело (волна 19, удаляется в 23E отдельной миграцией): `branch_delivery_zone`, `branch_delivery_distance`,
+  `GET/PUT /branch/:id/delivery-pricing` и `…/check` (`DeliveryPricingService`, `branchRateFor`,
+  `branch/domain/delivery-pricing.ts`, уже на `pointInRings`), `map.deliveryZones` в `/tenant/config`.
 - Способы оплаты при доставке: `delivery_pay_cash|online` в `organization_order_settings` (`deliveryPayment`,
   по умолчанию только `cash` = «Оплата при получении»); действующий список считает `deliveryPaymentMethods`
   (`order/domain/delivery-payment.ts`): при `courier_mode = external` без `cash`, онлайн только с подключённым
@@ -598,7 +612,7 @@ App (`instant`) нового номера кладёт Telegram-id в `registrat
   секрете production не стартует (`revalidate-config.ts`); без `CLIENT_REVALIDATE_URL` задания клиенту не ставятся. В
   `GET /application` читать могут только id из `PLATFORM_ADMIN_USER_IDS`.
 - Кэш тенанта и настроек заказа в памяти процесса (30 с): после `PUT` другие процессы API видят старые имя, slug,
-  язык, валюту, шаг цены доставки и `courier_mode` до 30 с. `is_active` через API не меняется (только в БД), сброса для него нет.
+  язык, валюту и `courier_mode` до 30 с. `is_active` через API не меняется (только в БД), сброса для него нет.
 - Форматирование и линт блокируют CI (`npm run format:check`, `npm run lint`; должны проходить без ошибок и предупреждений).
   Prettier по `.prettierrc`, `npm run format` перед коммитом; `lint:fix` только для автоисправляемого. `eslint-disable` на
   весь файл не используем; строчные исключения только с причиной в комментарии. Послабления правил лежат в

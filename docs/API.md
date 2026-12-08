@@ -347,6 +347,11 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | GET | `/branch/{id}/delivery-pricing` | `venue` |  |  | ✓ | — |
 | PUT | `/branch/{id}/delivery-pricing` | `venue` |  |  | ✓ | — |
 | GET | `/branch/{id}/delivery-pricing/check` | `venue` |  |  | ✓ | — |
+| GET | `/branch/{id}/delivery-zones` | `venue` |  |  | ✓ | — |
+| POST | `/branch/{id}/delivery-zones` | `venue` |  |  | ✓ | — |
+| DELETE | `/branch/{id}/delivery-zones/{zoneId}` | `venue` |  |  | ✓ | — |
+| PUT | `/branch/{id}/delivery-zones/{zoneId}` | `venue` |  |  | ✓ | — |
+| PUT | `/branch/{id}/delivery-zones/order` | `venue` |  |  | ✓ | — |
 | POST | `/branch/{id}/exceptions` | `venue` |  |  | ✓ | — |
 | DELETE | `/branch/{id}/exceptions/{exceptionId}` | `venue` |  |  | ✓ | — |
 | DELETE | `/branch/{id}/telegram-chat` | `venue` |  |  | ✓ | — |
@@ -410,6 +415,9 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | PUT | `/organization/{id}/channels` | `venue` | `id` |  | ✓ | — |
 | GET | `/organization/{id}/delivery-area` | `venue` | `id` |  | ✓ | — |
 | PUT | `/organization/{id}/delivery-area` | `venue` | `id` |  | ✓ | — |
+| GET | `/organization/{id}/delivery-settings` | `venue` | `id` |  | ✓ | — |
+| PUT | `/organization/{id}/delivery-settings` | `venue` | `id` |  | ✓ | — |
+| POST | `/organization/{id}/delivery-settings/check` | `venue` | `id` |  | ✓ | — |
 | GET | `/organization/{id}/domains` | `venue` | `id` |  | ✓ | — |
 | POST | `/organization/{id}/domains` | `venue` | `id` |  | ✓ | — |
 | DELETE | `/organization/{id}/domains/{domainId}` | `venue` | `id` |  | ✓ | — |
@@ -1068,33 +1076,32 @@ data: {"reason":"token_expired"}
   `503 sms_unavailable`. Подключение и отключение бота ставит ревалидацию `route: 'channels'`. Источник истины остаются
   сами эндпоинты.
 - `fulfillment.modes`: пусто, пока `channels.delivery.published` не `true`. Иначе `pickup`, если есть активный филиал с
-  самовывозом; `delivery`, если есть активный филиал с доставкой **и** правилами стоимости (зона или расстояние,
-  раздел «Стоимость доставки»). Нет филиалов: `[]`, `defaultMode: null`. Цена и минимум доставки зависят от адреса:
+  самовывозом; `delivery`, если задана граница заведения и есть активный филиал с `deliveryEnabled` и активной зоной
+  (раздел «Стоимость доставки»). Нет филиалов: `[]`, `defaultMode: null`. Цена и минимум доставки зависят от адреса:
   `GET /delivery/quote`; минимум самовывоза и способы оплаты в `GET /checkout-config`.
-- `fulfillment.deliveryOffered`: есть активный филиал с доставкой (не зависит от публикации и правил); `false` значит,
+- `fulfillment.deliveryOffered`: есть активный филиал с доставкой и активной зоной (не зависит от публикации и
+  границы); `false` значит,
   что доставки у заведения нет по выбору, вкладку «Доставка» не показывать. `deliveryAvailable`: доставку можно
   заказать сейчас (`modes` содержит `delivery`). `deliveryUnavailableReason`: `null`, если доступна; иначе первая
   из причин в таком порядке: `not_offered` (нет филиала с доставкой), `channel_disabled` (владелец выключил заказы),
-  `not_published` (не опубликовано или пауза), `not_configured` (ни у одного филиала с доставкой нет правил стоимости).
+  `not_published` (не опубликовано или пауза), `not_configured` (не задана граница заведения).
   Доставляют ли на конкретный адрес, отвечает `GET /delivery/quote`.
 - `fulfillment.courierMode`: кто доставляет (`own` свои курьеры, `external` внешние службы, `both`), из
   `PUT /order-settings`. `fulfillment.deliveryPaymentMethods`: способы оплаты доставки (`cash` — оплата при
   получении, `online`): включённые заведением, без `cash` при `external`, без `online`, пока не подключён
   ни один провайдер; `card` больше не отдаётся (какие именно, отвечает `GET /checkout-config`). `fulfillment.cashOnDelivery`: в списке есть
   `cash` (самовывоз за наличные доступен всегда).
-- `map.center` `[lat, lng]`: сохранённый вид карты; если его нет, середина ограничивающего прямоугольника зон
-  доставки, иначе филиалов с координатами ((0, 0) пропускается). `null` только у заведения без зон и без филиалов с
+- `map.center` `[lat, lng]`: сохранённый вид карты; если его нет, середина ограничивающего прямоугольника активных зон
+  доставляющих филиалов (у «Всей зоны доставки» — внешних колец границы заведения), иначе филиалов с координатами ((0, 0) пропускается). `null` только у заведения без зон и без филиалов с
   координатами. Источник в `map.centerSource`: `saved`, `zone`, `branches` (`null`, если центра нет). `map.zoom`:
   сохранённый; если центр вычислен, а zoom не сохранён, подбирается по размеру зоны или филиалов (10-17, один
   филиал 16); сохранённый центр без zoom остаётся с `zoom: null`. Чеклист публикации вид карты не требует.
 - В OpenAPI `theme` (всегда полный, не `null`), `platformTheme` и `effectiveTheme` описаны схемой `FullThemeDto`
   со всеми 9 ключами.
-- `map.bounds` `[[юго-запад], [северо-восток]]`. `map.deliveryZones` (**устарело**: клиент переходит на
-  `GET /delivery/area`, поле уберут после этого): зоны активных филиалов с доставкой `[[[lat, lng], ...], ...]`
-  только для отрисовки (правило по расстоянию не рисуется, цену и филиал для адреса даёт `GET /delivery/quote`);
-  `[]`, если зон нет. Общей зоны заведения в конфиге нет (раздел «Стоимость доставки», «Зона на карте гостя»).
-- `fulfillment`: доставка в `modes` (и `deliveryAvailable`), если есть филиал с доставкой и цена: общая зона
-  заведения задана или у доставляющего филиала свои правила.
+- `map.bounds` `[[юго-запад], [северо-восток]]`. `map.deliveryZones` (**устарело**, удаляется в 23E): нарисованные
+  активные зоны филиалов с доставкой `[[[lat, lng], ...], ...]` только для отрисовки («Вся зона доставки» не рисуется,
+  цену и филиал для адреса даёт `GET /delivery/quote`); `[]`, если таких зон нет. Границы заведения в конфиге нет
+  (раздел «Стоимость доставки», «Граница на карте гостя»).
 - Поля `contacts.country` пока нет.
 
 **Язык и валюта клиентских ответов** (`/menu`, `/branches`, `/orders`, `/tenant/config`): `?lang=`, если он есть в
@@ -1419,22 +1426,96 @@ invalid_settings`, `fields: [{ field: "deliveryPayment", code: "delivery_payment
 
 ## Стоимость доставки
 
-Общая зона доставки заведения с ценой по умолчанию и правила цены у филиалов; гость видит цену и минимум для своего
-адреса в корзине, заказ создаётся с той же ценой. Спецификация: `../../docs/DELIVERY.md`, «Общая зона доставки
-заведения» и «Стоимость доставки и выбор филиала».
+Доставка v2 (спецификация `../../docs/DELIVERY.md`, разделы 2–6 и 12): один режим цены на заведение
+(`delivery_settings`), зоны у филиалов (`delivery_zone`), внешняя граница заведения (`delivery_area`). Адрес
+обслуживается, только если он внутри границы заведения **и** внутри активной зоны филиала с включённой доставкой.
+Гость видит цену в корзине (`GET /delivery/quote`), заказ пересчитывает её сам и фиксирует снимком. Все суммы и
+расстояния целые (сумы, метры).
 
-### Общая зона доставки заведения (владелец, право `venue`, step-up не нужен)
+### Настройки цены заведения (владелец, право `venue`, step-up не нужен)
 
-Зона = список частей. Часть — область из справочника (`source: "region"`, только удаляется) или нарисованный контур
+| Запрос | Что делает |
+|---|---|
+| `GET /organization/:id/delivery-settings` | режим и параметры |
+| `PUT /organization/:id/delivery-settings` | заменяет целиком, отвечает тем же видом |
+| `POST /organization/:id/delivery-settings/check` | калькулятор «Проверить цену», ничего не пишет, `200` |
+
+```json
+{ "pricingMode": "zone_distance", "fixedPrice": 0, "basePrice": 8000, "includedKm": 3, "perKmPrice": 2000,
+  "roundingStep": 1000, "distanceCoeffPermille": 1300 }
+```
+
+- `pricingMode`: `fixed` (`fixedPrice`), `zone` (цена зоны), `distance` (`basePrice` + надбавка), `zone_distance`
+  (цена зоны + надбавка). Надбавка: `max(0, dM − includedKm × 1000) × perKmPrice / 1000` (пропорционально, не «за
+  начатый км»), `dM` = прямая × `distanceCoeffPermille` / 1000 (1000–2000). Итог округляется вверх до `roundingStep`
+  (100, 500, 1000).
+- Строка создаётся при регистрации (`fixed`, 0, 3 км, шаг 1000, коэффициент 1300); заведения волны 19 перенесены
+  миграцией с коэффициентом 1000 (раздел 12 спецификации).
+- Ошибки: `400 validation_error` (форма: `pricingMode` `is_in`, `roundingStep` `is_in`, `distanceCoeffPermille`
+  `min`/`max`, цены `is_int`); `422 zone_price_required` (`details.zoneIds`): режим `zone`/`zone_distance`, а у
+  активных зон нет цены.
+- `check` тело: `{ distanceM, itemsSum, settings?, zone?: { price?, minOrderSum?, freeFromSum? } }` (`distanceM` —
+  прямая, метры; без `settings` берутся сохранённые, без `zone` порогов нет) → разбор формулы
+  `{ rawM, dM, extraM, extra, base, feeBeforeFree, fee, isFree, freeRemaining, shortfall, orderable }`.
+
+### Зоны филиала (владелец, право `venue`)
+
+| Запрос | Что делает |
+|---|---|
+| `GET /branch/:id/delivery-zones` | зоны филиала по порядку и предупреждения |
+| `POST /branch/:id/delivery-zones` | добавляет зону в конец списка, `201` |
+| `PUT /branch/:id/delivery-zones/:zoneId` | заменяет зону целиком |
+| `DELETE /branch/:id/delivery-zones/:zoneId` | удаляет зону |
+| `PUT /branch/:id/delivery-zones/order` | `{ ids }`: все зоны филиала по одному разу, верхняя первой |
+
+Каждый ответ — весь список филиала:
+
+```json
+{
+  "branchId": "uuid", "deliveryEnabled": true,
+  "zones": [
+    { "id": "uuid", "name": "Центр", "polygon": [[41.30, 69.20], [41.30, 69.30], [41.35, 69.25]], "position": 0,
+      "price": 10000, "minOrderSum": 50000, "freeFromSum": 150000, "isActive": true },
+    { "id": "uuid", "name": "Вся зона доставки", "polygon": null, "position": 1,
+      "price": 15000, "minOrderSum": null, "freeFromSum": null, "isActive": true }
+  ],
+  "warnings": [ { "code": "zones_overlap", "zoneIds": ["uuid", "uuid"] }, { "code": "zone_outside_area", "zoneId": "uuid" } ]
+}
+```
+
+- Тело `POST`/`PUT`: `{ name?, polygon, price?, minOrderSum?, freeFromSum?, isActive? }`. `polygon` — одно разомкнутое
+  кольцо `[[lat, lng], …]` (не GeoJSON), 3–500 точек, округляется до 6 знаков; **`null` = «Вся зона доставки»**: вся
+  граница заведения, не больше одной на филиал. Без `name`: «Зона N» или «Вся зона доставки». `minOrderSum` 0 или
+  отсутствует = порога нет; `freeFromSum` отсутствует = бесплатной доставки нет; `isActive` по умолчанию `true`.
+- Порядок (`position`): где зоны одного филиала пересекаются, действует верхняя. До 20 зон на филиал.
+- `warnings` сохранение не блокируют: `zones_overlap` (нарисованные активные зоны пересекаются), `zone_outside_area`
+  (точка зоны за границей заведения: эта часть не обслуживается), `no_delivery_area` (границы заведения нет).
+- Ошибки: `422 delivery_zone_invalid_polygon` с `fields[]` (`field: "polygon"`, `code`: `too_few_points`,
+  `too_many_points`, `invalid_point`, `outside_uzbekistan` — часто перепутаны lat и lng, `self_intersection`,
+  `whole_area_exists`); `409 delivery_zone_limit` (`details.limit`: 20); `422 zone_price_required` (активная зона без
+  цены в режиме `zone`/`zone_distance`); `422 delivery_enabled_without_zone` (выключение или удаление последней
+  активной зоны у филиала с включённой доставкой); `400 validation_error` (`ids` `mismatch` у порядка); чужой филиал
+  или зона → `404`.
+- Доставка на филиале: `deliveryEnabled` в `POST /branch` и `PATCH /branch/:id` (`docs/BRANCHES_API.md`). Включить
+  можно только при активной зоне (`422 delivery_enabled_without_zone`); новый филиал создаётся без доставки. Проверка
+  и запись зон идут под блокировкой строки филиала, поэтому «доставка включена без зоны» не возникает и в гонке.
+
+После каждой записи настроек, зон и границы заведения: событие `live` (интерсептор), сброс кэша тенанта во всех
+процессах API и ревалидация сайта доставки и QR (`route: 'organization'` и `'branches'`).
+
+### Граница заведения (владелец, право `venue`, step-up не нужен)
+
+Граница = список частей. Часть — область из справочника (`source: "region"`, только удаляется) или нарисованный контур
 (`source: "custom"`). Геометрия части — кольца `[[[lat, lng], ...], ...]`, разомкнутые; точка внутри части по правилу
-even-odd по всем её кольцам (так описываются дыры и эксклавы; Яндекс `Polygon` заливает так же). Адрес в зоне, если
-он внутри хотя бы одной части; части не склеиваются.
+even-odd по всем её кольцам (так описываются дыры и эксклавы; Яндекс `Polygon` заливает так же). Точка на ребре
+любого кольца считается внутри (граница обслуживается; та же функция `pointInRings` у зон). Адрес внутри границы,
+если он внутри хотя бы одной части; части не склеиваются.
 
 | Запрос | Что делает |
 |---|---|
 | `GET /delivery/regions` | справочник областей: `{ version, attribution, license, regions: [{ code, name, bbox }] }` |
 | `GET /delivery/regions/:code` | одна область с геометрией; неизвестный код → `404 not_found` |
-| `GET /organization/:id/delivery-area` | зона заведения и цена по умолчанию |
+| `GET /organization/:id/delivery-area` | граница заведения (и устаревшая цена по умолчанию волны 19) |
 | `PUT /organization/:id/delivery-area` | заменяет целиком, отвечает тем же видом, что `GET`; тело до 256 КБ (остальные маршруты 100 КБ) |
 
 `GET /delivery/regions` →
@@ -1454,7 +1535,7 @@ even-odd по всем её кольцам (так описываются дыр
   `bbox` `[[юг, запад], [север, восток]]`. `attribution` показывается рядом с картой, где рисуются области (ODbL).
 - Границы упрощены с общими границами соседей (топология): соседние области сходятся точно, без щелей и наложений; город
   Ташкент до 30 м, остальные области до 150 м, общая граница города и области 30 м. `version` меняется при каждой
-  пересборке (`osm-ГГГГ-ММ-ДД`, вторая сборка за день `.2`).
+  пересборке (`osm-ГГГГ-ММ-ДД`, вторая сборка за день `.2`). Точка ровно на общей границе внутри обеих областей.
 - `GET /delivery/regions/UZ-FA` → `{ code, name, bbox, version, rings }`; `rings` — все кольца области (основной
   контур, эксклавы Сох и Шахимардан; у `UZ-TO` контур и две дыры на месте города).
 
@@ -1465,8 +1546,7 @@ even-odd по всем её кольцам (так описываются дыр
   "parts": [
     { "source": "region", "code": "UZ-TK" },
     { "source": "custom", "polygon": [[41.35, 69.2], [41.35, 69.35], [41.25, 69.3]] }
-  ],
-  "defaultRule": { "basePrice": 10000, "includedKm": 3, "pricePerKm": 2000, "minOrder": 50000, "freeFrom": null }
+  ]
 }
 ```
 
@@ -1480,20 +1560,19 @@ even-odd по всем её кольцам (так описываются дыр
     { "source": "custom", "code": null, "name": null, "catalogVersion": null,
       "rings": [[[41.35, 69.2], [41.35, 69.35], [41.25, 69.3]]] }
   ],
-  "defaultRule": { "basePrice": 10000, "includedKm": 3, "pricePerKm": 2000, "minOrder": 50000, "freeFrom": null }
+  "defaultRule": { "basePrice": 0, "includedKm": 0, "pricePerKm": 0, "minOrder": 0, "freeFrom": null }
 }
 ```
 
-- Область: клиент передаёт только `code`; сервер копирует в зону геометрию и `catalogVersion` справочника.
-  Обновление справочника сохранённые зоны не меняет (копия остаётся до следующего сохранения части).
+- Область: клиент передаёт только `code`; сервер копирует в границу геометрию и `catalogVersion` справочника.
+  Обновление справочника сохранённые границы не меняет (копия остаётся до следующего сохранения части).
 - Нарисованная часть: один внешний контур, 3–200 точек, без дыр; координаты округляются до 6 знаков.
 - Лимиты: до 14 областей (каждая один раз) и до 10 нарисованных частей; порядок частей сохраняется.
-- `parts: []`: зоны нет, цена по умолчанию удаляется (`defaultRule: null` в ответе). Непустые `parts` требуют `defaultRule`.
-- `defaultRule`: `basePrice` до `includedKm` км, плюс `pricePerKm` за каждый начатый км сверх них, по прямой от
-  выбранного филиала, без предельного расстояния (его задаёт зона); `minOrder`, `freeFrom` (необязательно, `null`)
-  как у правил филиала; округление до шага заведения.
-- Ошибки: `400 validation_error` (форма: `parts[0].source` `is_in`, `parts[1].polygon` `array_min_size`,
-  `defaultRule.basePrice` `min`…); `400 invalid_settings` с `fields[]`:
+- `parts: []`: границы нет (`defaultRule: null` в ответе), доставка не обслуживает ни один адрес.
+- `defaultRule` (**устарело**, волна 19, удаляется в 23E): необязательно, хранится, но ничего не оценивает; без него в
+  ответе нули. Цену задают настройки заведения и зоны («Вся зона доставки» заменяет цену по умолчанию).
+- Ошибки: `400 validation_error` (форма: `parts[0].source` `is_in`, `parts[1].polygon` `array_min_size`…);
+  `400 invalid_settings` с `fields[]`:
 
 | `field` | `code` | Когда |
 |---|---|---|
@@ -1503,12 +1582,11 @@ even-odd по всем её кольцам (так описываются дыр
 | `parts[i].polygon` | `outside_bounds` | точка вне Узбекистана с запасом (lat 36–46,5, lng 55–74,5): чаще всего перепутаны lat и lng |
 | `parts[i].polygon` | `self_intersection` | контур пересекает или касается сам себя (в том числе повтор точки после округления) |
 | `parts` | `array_max_size` | больше 14 областей или 10 нарисованных частей |
-| `defaultRule` | `required` | есть части, нет цены по умолчанию |
 
   Тело больше 256 КБ: `413 payload_too_large`.
-- Сохранение ревалидацию не ставит: гость читает зону из `GET /delivery/area` (кэш 5 минут).
+- Сохранение сбрасывает кэш тенанта и ставит ревалидацию, как запись зон.
 
-### Зона на карте гостя
+### Граница на карте гостя
 
 `GET /delivery/area` (гость, `X-Tenant-Id`, без токена клиента) → `200`:
 
@@ -1516,100 +1594,73 @@ even-odd по всем её кольцам (так описываются дыр
 { "parts": [ [ [[41.35, 69.2], [41.35, 69.35], [41.25, 69.3]] ] ], "attribution": "© OpenStreetMap contributors" }
 ```
 
-- `parts`: части зоны, каждая — список колец (even-odd), координаты округлены до 5 знаков; `{ "parts": null,
-  "attribution": null }`, если зоны нет. Цен и кодов областей нет.
-- `attribution`: подпись, которую карта показывает рядом с зоной (ODbL), если хотя бы одна часть — область из
-  справочника; только нарисованные владельцем части или нет зоны → `null`.
+- `parts`: части границы, каждая — список колец (even-odd), координаты округлены до 5 знаков; `{ "parts": null,
+  "attribution": null }`, если границы нет. Цен и кодов областей нет.
+- `attribution`: подпись, которую карта показывает рядом с границей (ODbL), если хотя бы одна часть — область из
+  справочника; только нарисованные владельцем части или нет границы → `null`.
 - `Cache-Control: public, no-cache` (переспрос с `ETag`), `Vary: X-Tenant-Id` (адрес один на все заведения, а поддомены одного сайта
   делят кэш браузера) и `ETag` (слабый, считает Express): с `If-None-Match` неизменный ответ → `304`.
 - Цвет на карте: `theme.serviceArea` из `GET /tenant/config` (по умолчанию цвет бренда заведения).
 
-### Правила филиала
+### Выбор филиала и зоны
 
-**Правила филиала** (владелец, токен, только свои филиалы; чужой или несуществующий id → `404`):
+Одна функция для `GET /delivery/quote` и `POST /orders` (`delivery/domain/delivery-choice.ts`, `chooseDelivery`;
+`branchId` в заказе доставки не учитывается). Порядок:
 
-| Запрос | Что делает |
-|---|---|
-| `GET /branch/:id/delivery-pricing` | правила филиала |
-| `PUT /branch/:id/delivery-pricing` | заменяет правила целиком, отвечает тем же видом |
-| `GET /branch/:id/delivery-pricing/check?lat=&lng=&subtotal=` | цена от этого филиала до точки так, как её получил бы гость от этого филиала: общая зона заведения, правила филиала, цена по умолчанию; без учёта часов, публикации и других филиалов |
+0. Границы заведения нет → `delivery_not_configured`; адрес вне неё (или без координат) → `out_of_delivery_zone`.
+1. Филиалы с `deliveryEnabled` и хотя бы одной активной зоной; таких нет → `delivery_not_configured`.
+2. У каждого — зона, содержащая адрес (граница внутри; «Вся зона доставки» содержит любой адрес внутри границы); при
+   пересечении зон одного филиала — с меньшим `position`.
+3. Ни у одного филиала такой зоны нет → `out_of_delivery_zone`.
+4. Из них — принимающие сейчас (часы работы и исключения); никого → `branch_hours_not_set` / `branch_closed`
+   (`opensAt`: ближайшее открытие среди покрывающих).
+5. Ближайший по прямой; ничья — меньший `id`.
 
-```json
-{
-  "zones": [
-    { "polygon": [[41.30, 69.20], [41.30, 69.30], [41.35, 69.25]], "price": 10000, "minOrder": 50000, "freeFrom": 150000 }
-  ],
-  "distance": { "basePrice": 8000, "includedKm": 2, "pricePerKm": 1500, "maxKm": 10, "minOrder": 50000, "freeFrom": null }
-}
-```
+Цена — формула раздела 5 спецификации (`delivery/domain/delivery-fee.ts`) по настройкам заведения, зоне и расстоянию
+от выбранного филиала. `itemsSum` = сумма блюд после скидок без доставки (`subtotal − discount`).
 
-- `zones`: до 20 многоугольников по 3–200 точек `[lat, lng]`, порядок массива — приоритет: где зоны пересекаются,
-  действует та, что выше. `price`, `minOrder` 0..10 млн / 0..100 млн сум, `freeFrom` (необязательно, `null`):
-  с этой суммы заказа без доставки доставка бесплатна.
-- `distance` (необязательно, `null`): для адресов вне всех зон. Цена `basePrice` до `includedKm` км, плюс `pricePerKm`
-  за каждый **начатый** км сверх них; дальше `maxKm` (включительно, 0,1..100, не меньше `includedKm`) не доставляет.
-  Расстояние по прямой от точки филиала.
-- Нет зон и `distance: null`: филиал не доставляет (как и филиал без `acceptsDelivery`).
-- Ошибки: `400 validation_error` (форма, `fields[]`: `zones[0].price`…), `400 invalid_settings` (`zones[1].polygon` /
-  `polygon`: точки не `[lat, lng]` на карте; `distance.maxKm` / `min`: меньше `includedKm`).
-- Сохранение ставит ревалидацию `route: 'branches'` (доступность доставки и зоны на карте в `/tenant/config`).
-- `check` → `{ covered, inArea, reason, rule: "zone" | "distance" | "default" | null, zoneIndex, distanceKm, deliveryFee,
-  freeFrom, minOrder, shortBy }` (`branchRateFor` в `order/domain/branch-choice.ts`, те же правила, что выбор филиала):
-  - филиал не принимает доставку (`accepts_delivery: false`): `covered: false`, `reason: "fulfillment_unavailable"` (тот же код, что у гостя), правила не смотрятся;
-  - `inArea`: адрес в общей зоне заведения; `null`, если зона не задана;
-  - зона задана, адрес вне её: `covered: false`, `reason: "out_of_delivery_zone"`, даже если правило филиала дотягивается;
-  - правило филиала покрывает адрес: `rule: "zone"` (`zoneIndex`) или `"distance"`;
-  - иначе при заданной зоне: `rule: "default"`, цена по умолчанию заведения, расстояние от этого филиала;
-  - иначе `covered: false`, `reason: "out_of_delivery_zone"`;
-  - не покрыт: цены `null`, `distanceKm` всё равно посчитан; покрыт: `reason: null`.
+### Расчёт для корзины
 
-**Как считается цена для адреса** (одна функция для корзины, заказа и проверки владельца,
-`branch/domain/delivery-pricing.ts`):
-
-1. адрес в зоне филиала: цена первой по порядку зоны, которая его содержит;
-2. вне всех зон, но не дальше `maxKm`: цена по расстоянию;
-3. иначе филиал на этот адрес не доставляет;
-4. сумма заказа без доставки `>= freeFrom` действующего правила: доставка бесплатна (`0`);
-5. сумма меньше `minOrder` действующего правила: заказать нельзя, `shortBy` — сколько не хватает.
-
-Итоговая цена округляется вверх до шага заведения (`deliveryPriceStep`); `0` остаётся `0`.
-
-**Выбор филиала и цены** (`order/domain/branch-choice.ts`, одна функция для `GET /delivery/quote` и `POST /orders`;
-`branchId` в заказе доставки не учитывается):
-
-1. Зона заведения задана, а адрес вне её (или без координат) → `out_of_delivery_zone`; правила филиалов за зоной не
-   действуют.
-2. Филиалы, чьи правила (зоны, расстояние) покрывают адрес: из открытых ближайший по прямой (при равенстве — по
-   порядку филиалов), `rule` `zone` или `distance`. Покрывают только закрытые → `branch_hours_not_set` /
-   `branch_closed`, без перехода к цене по умолчанию.
-3. Ни один не покрывает, зона задана → ближайший открытый филиал с доставкой (свои правила не нужны) по цене по
-   умолчанию, `rule: "default"`; открытых нет → `branch_hours_not_set` / `branch_closed`.
-4. Зоны нет → как раньше: ни один не покрывает → `out_of_delivery_zone`.
-
-Коды в порядке проверки: `ordering_channel_disabled` / `ordering_not_published` → `fulfillment_unavailable` (нет
-филиала с доставкой) → `out_of_delivery_zone` (вне зоны заведения) → `delivery_not_configured` (зоны нет и ни у
-одного филиала нет правил) → `out_of_delivery_zone` (никто не покрывает, зоны нет) → `branch_hours_not_set` /
-`branch_closed` (`opensAt`: ближайшее открытие среди тех, из кого выбирали).
-
-**Расчёт для корзины** `GET /delivery/quote?lat=&lng=&subtotal=` (гость, `X-Tenant-Id`, без токена клиента;
-`Cache-Control: no-store`; `subtotal` — сумма блюд без доставки, по умолчанию 0) → `200`:
+`GET /delivery/quote?lat=&lng=&subtotal=` (гость, `X-Tenant-Id`, без токена клиента; `Cache-Control: no-store`;
+`subtotal` — сумма блюд без доставки, по умолчанию 0) → `200`:
 
 ```json
 {
-  "available": true, "canOrder": false, "reason": "min_order_not_reached", "opensAt": null,
-  "branch": { "id": "uuid", "title": "Чиланзар", "address": "ул. Бунёдкор, 12" },
-  "rule": "zone", "distanceKm": 2.41, "deliveryFee": 10000, "freeFrom": 150000, "minOrder": 50000, "shortBy": 8000
+  "available": false, "reason": "min_order_not_reached", "branchId": "uuid", "zoneId": "uuid", "distanceM": 5200,
+  "fee": 10000, "feeBeforeFree": 10000, "isFree": false, "freeFromSum": 150000, "freeRemaining": 110000,
+  "minOrderSum": 50000, "shortfall": 10000, "nextOpenAt": null
 }
 ```
 
-- `rule`: `zone` / `distance` — правило выбранного филиала, `default` — цена по умолчанию заведения (адрес в зоне,
-  правила филиалов его не покрывают).
-- `available`: какой-то филиал доставляет на адрес сейчас; `canOrder`: ещё и сумма не меньше минимума.
-- `reason`: `null`, если `canOrder`; иначе код из списка выше или `min_order_not_reached` (тогда цена и филиал есть).
-  При `available: false` `branch`, `rule`, `distanceKm`, `deliveryFee`, `freeFrom`, `minOrder` равны `null`,
-  `opensAt` задан только при `branch_closed`.
-- Клиент показывает `deliveryFee` в корзине и шлёт его в `POST /orders` как `expectedDeliveryFee`: если правила
-  изменились, заказ отвечает `409 delivery_fee_changed` с новой ценой (`docs/ORDERS_API.md`).
+- `available`: заказ с этим адресом и суммой можно оформить (`reason: null`). `reason`: `ordering_channel_disabled`,
+  `ordering_not_published`, `fulfillment_unavailable`, `delivery_not_configured`, `out_of_delivery_zone`,
+  `branch_closed`, `branch_hours_not_set` (цены `null`) или `min_order_not_reached` (цена и зона заполнены).
+- `fee` — к оплате (0 при бесплатной, показывается «Бесплатно»), `feeBeforeFree` — без порога; `freeRemaining` —
+  сколько добавить до бесплатной (`null`, если у зоны порога нет), `shortfall` — сколько не хватает до `minOrderSum`.
+- `nextOpenAt` задан только при `branch_closed` (ISO 8601 с датой и поясом).
+- Ответ информационный: клиент пересчитывает его при смене адреса или суммы и шлёт `fee` в `POST /orders` как
+  `expectedDeliveryFee`.
+
+### Заказ с доставкой
+
+- `POST /orders` с `fulfillmentMode: "delivery"`: `expectedDeliveryFee` **обязателен** (нет → `400 validation_error`,
+  `fields[]`: `expectedDeliveryFee`, `is_defined`). Сервер выбирает филиал и зону и считает цену сам; не совпало →
+  `409 delivery_fee_changed`, `details` — поля ответа `GET /delivery/quote` (`branchId`, `zoneId`, `distanceM`, `fee`,
+  `feeBeforeFree`, `isFree`, `freeFromSum`, `freeRemaining`, `minOrderSum`, `shortfall`) и `total`. Клиент показывает
+  новую цену и просит подтвердить.
+- Снимок в заказе (раздел 6 спецификации; дальнейшие изменения настроек его не меняют): `branch_id`,
+  `delivery_zone_id`, `zone_name`, `pricing_mode`, `distance_m`, `delivery_fee` (итог, его же получает iiko),
+  `delivery_fee_before_free`, `free_applied`. У самовывоза и заказов до волны 23 поля снимка `null`.
+- Минимум зоны: `422 min_order_not_reached` (`details.minAmount`, `shortBy`).
+
+### Правила филиала (устарело)
+
+`GET/PUT /branch/:id/delivery-pricing` и `GET /branch/:id/delivery-pricing/check` (волна 19) помечены `deprecated` и
+удаляются в 23E вместе с таблицами `branch_delivery_zone`, `branch_delivery_distance`. Они читают и пишут старые
+правила, но цену корзины и заказа больше не определяют. Форма прежняя: `{ zones: [{ polygon, price, minOrder,
+freeFrom }], distance: { basePrice, includedKm, pricePerKm, maxKm, minOrder, freeFrom } | null }`; `check` →
+`{ covered, inArea, reason, rule, zoneIndex, distanceKm, deliveryFee, freeFrom, minOrder, shortBy }` по правилам
+волны 19 (`branchRateFor`), филиал без `deliveryEnabled` → `reason: "fulfillment_unavailable"`.
 
 **Способ доставки и оплата**: `courierMode` и `deliveryPayment` в `PUT /order-settings`. Доставку можно оплатить
 только включёнными способами; при `external` оплата при получении не принимается, онлайн только с подключённым
@@ -1683,7 +1734,7 @@ even-odd по всем её кольцам (так описываются дыр
     { "id": "menu_category", "status": "done", "hint": null },
     { "id": "menu_product", "status": "todo", "hint": "Добавьте хотя бы одно активное блюдо в активную категорию" },
     { "id": "branch", "status": "todo", "hint": "Укажите у филиала часы работы (или «круглосуточно»)" },
-    { "id": "delivery_pricing", "status": "todo", "hint": "Задайте зону доставки заведения и цену доставки по умолчанию или отключите доставку в филиалах" },
+    { "id": "delivery_pricing", "status": "todo", "hint": "Задайте границу доставки заведения или отключите доставку в филиалах" },
     { "id": "delivery_payment", "status": "done", "hint": null },
     { "id": "telegram_bot", "status": "not_required", "hint": null }
   ],
@@ -1709,8 +1760,8 @@ even-odd по всем её кольцам (так описываются дыр
 | `menu_category` | есть активная категория |
 | `menu_product` | есть активное блюдо в активной категории |
 | `branch` | есть активный филиал, у которого одновременно: часы работы хотя бы в один день (`is24h` подходит, `isClosed` нет), точка на карте (не `0, 0`), самовывоз или доставка |
-| `delivery_pricing` | задана общая зона доставки заведения: хотя бы одна часть и цена по умолчанию (`PUT /organization/:id/delivery-area`); зоны филиалов не обязательны; `not_required`, если ни один активный филиал не принимает доставку. Уже опубликованное заведение без зоны не снимается и считает цену по правилам филиалов |
-| `delivery_payment` | у гостя есть хотя бы один способ оплаты доставки (`fulfillment.deliveryPaymentMethods` не пуст: оплата при получении не при `courierMode: external`, онлайн с включённым провайдером); `not_required`, если ни один активный филиал не принимает доставку |
+| `delivery_pricing` | задана граница доставки заведения (хотя бы одна часть, `PUT /organization/:id/delivery-area`) и в режимах `zone`/`zone_distance` у каждой активной зоны есть цена; филиал с доставкой всегда имеет активную зону (`deliveryEnabled` без неё не включается); `not_required`, если ни у одного активного филиала доставка не включена. Уже опубликованное заведение, ставшее неготовым, публикацию не теряет |
+| `delivery_payment` | у гостя есть хотя бы один способ оплаты доставки (`fulfillment.deliveryPaymentMethods` не пуст: оплата при получении не при `courierMode: external`, онлайн с включённым провайдером); `not_required`, если ни у одного активного филиала доставка не включена |
 | `telegram_bot` | бот заведения подключён и включён (`/telegram-bot`); `not_required` в режиме `site` |
 
 Логотип, цвета и контакты публикацию не блокируют; ключи Click/Payme нужны, только если онлайн единственный способ
@@ -2138,7 +2189,7 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 
 `GET /tenant/by-host/:host` (новый) отдаёт по списку полей `{ id, slug, name, primaryDomain }`.
 
-`GET /delivery/quote` (новый) отдаёт DTO `DeliveryQuoteDto`: филиал только `{ id, title, address }`.
+`GET /delivery/quote` отдаёт DTO `DeliveryQuoteDto`: id филиала и зоны, без названий и адреса филиала.
 
 `GET /delivery/area` (новый) отдаёт DTO `PublicDeliveryAreaDto`: только кольца частей и подпись OSM, без цен и кодов
 областей.

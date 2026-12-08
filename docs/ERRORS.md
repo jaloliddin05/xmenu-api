@@ -52,9 +52,13 @@
 | `invalid_modifiers` | 422 | Неизвестная группа или вариант допа, повтор, не выбран обязательный | `details.items` |
 | `item_unavailable` | 409 | Блюда нет, оно скрыто или в стоп-листе кассы у филиала; `details.items` (`reason`: `not_available` \| `stop_list`) | `details.items` |
 | `price_changed` | 409 | `expectedTotal` не совпал с суммой по ценам из базы; новые цены в `details` | `details.items`, `details.subtotal`, `details.deliveryFee`, `details.total` |
-| `delivery_fee_changed` | 409 | `expectedDeliveryFee` не совпал с ценой доставки по текущим правилам филиала; новая цена в `details` | `details.deliveryFee`, `details.freeFrom`, `details.minOrder`, `details.total` |
+| `delivery_fee_changed` | 409 | `expectedDeliveryFee` не совпал с ценой доставки по текущим настройкам; новый расчёт в `details` (поля ответа `GET /delivery/quote` и `total`) | `details.branchId`, `details.zoneId`, `details.distanceM`, `details.fee`, `details.feeBeforeFree`, `details.isFree`, `details.freeFromSum`, `details.freeRemaining`, `details.minOrderSum`, `details.shortfall`, `details.total` |
+| `zone_price_required` | 422 | Режим цены `zone` или `zone_distance`, а у активной зоны нет цены; `details.zoneIds`: зоны без цены | `details.zoneIds` |
+| `delivery_zone_limit` | 409 | У филиала уже 20 зон доставки; `details.limit` | `details.limit` |
+| `delivery_zone_invalid_polygon` | 422 | Контур зоны не годится: меньше 3 или больше 500 точек, точка вне Узбекистана, самопересечение, вторая «Вся зона доставки» у филиала; причина в `fields[].code` | `fields` |
+| `delivery_enabled_without_zone` | 422 | Доставку филиала нельзя включить или оставить включённой без активной зоны (включение, выключение или удаление последней зоны) | — |
 | `min_order_not_reached` | 422 | Сумма без доставки меньше минимальной; `details.minAmount`, `details.shortBy` (сколько не хватает) | `details.minAmount`, `details.shortBy` |
-| `out_of_delivery_zone` | 422 | Ни один филиал с правилами доставки не доставляет на этот адрес (вне зон и дальше максимального расстояния) или у адреса нет координат | — |
+| `out_of_delivery_zone` | 422 | Адрес вне общей зоны доставки заведения или вне активных зон филиалов с доставкой, или у адреса нет координат | — |
 | `fulfillment_unavailable` | 422 | Тип получения выключен у заведения | — |
 | `branch_closed` | 409 | Филиал закрыт сейчас; `details.opensAt`: ближайшее открытие, ISO 8601 с датой и поясом филиала (как в `GET /branches`), `null`, если в 7 дней открытий нет | `details.opensAt` |
 | `branch_hours_not_set` | 422 | У филиала нет расписания | — |
@@ -78,7 +82,7 @@
 | `courier_has_active_orders` | 409 | Закрыть смену нельзя, пока на курьере есть незавершённые заказы; `details.activeOrders` | `details.activeOrders` |
 | `has_active_orders` | 409 | Удалить аккаунт гостя или заведение нельзя, пока есть незавершённые заказы (включая ожидающие оплаты); `details.activeOrders` | `details.activeOrders` |
 | ~~`delivery_unavailable_no_zone`~~ устарел → `delivery_not_configured` | 422 | У заведения не нарисована зона доставки | — |
-| `delivery_not_configured` | 422 | Ни у одного филиала с доставкой нет правил стоимости (зон или правила по расстоянию) | — |
+| `delivery_not_configured` | 422 | Доставка не настроена: у заведения нет общей зоны доставки или ни у одного филиала доставка не включена с активной зоной | — |
 | `ordering_channel_disabled` | 422 | Канал «доставка» выключен (заказ или код входа гостю по SMS) | — |
 | `ordering_not_published` | 422 | Канал включён, но не опубликован (заказ или код входа гостю по SMS) | — |
 | `settings_missing` | 500 | Нет строки настроек заведения (ошибка данных, не клиента) | — |

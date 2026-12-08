@@ -54,13 +54,13 @@ export class DeliveryAreaController {
   @Put(':id/delivery-area')
   @ApiOperation({
     summary:
-      'Replace the venue delivery area: parts ({ source: region, code } or { source: custom, polygon }) and the default price; no parts removes the area. JSON body up to 1 MB (delivery-area.body.ts)',
+      'Replace the venue delivery area: parts ({ source: region, code } or { source: custom, polygon }); no parts removes the area. defaultRule (wave 19) is optional and no longer prices anything (dropped in 23E). JSON body up to 1 MB (delivery-area.body.ts)',
   })
   @ApiOkResponse({ type: DeliveryAreaViewDto })
   @ApiBadRequestResponse({
     type: ErrorResponse,
     description:
-      'validation_error, or invalid_settings with fields[]: unknown_region, duplicate, polygon, outside_bounds, self_intersection, array_max_size (parts), required (defaultRule)',
+      'validation_error, or invalid_settings with fields[]: unknown_region, duplicate, polygon, outside_bounds, self_intersection, array_max_size (parts)',
   })
   @ApiPayloadTooLargeResponse({
     type: ErrorResponse,

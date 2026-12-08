@@ -52,6 +52,15 @@ model customer_order {
   subtotal        Int
   // Delivery fee fixed when the order was placed (0 for pickup and free delivery)
   delivery_fee    Int      @default(0)
+  // Delivery price snapshot (docs/DELIVERY.md, section 6); null on orders placed before wave 23 and on pickup.
+  // No foreign key: the snapshot outlives the zone
+  delivery_zone_id         String?
+  zone_name                String?
+  pricing_mode             DeliveryPricingMode?
+  // Straight line x coefficient, metres
+  distance_m               Int?
+  delivery_fee_before_free Int?
+  free_applied             Boolean?
   discount        Int      @default(0)
   total           Int
 

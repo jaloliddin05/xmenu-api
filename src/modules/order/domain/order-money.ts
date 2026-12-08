@@ -20,6 +20,13 @@ export function computeTotals(
   };
 }
 
+/**
+ * Items sum after discounts, without delivery (docs/DELIVERY.md, section 5): what the delivery minimum and the
+ * free delivery threshold compare to. Promo codes are not there yet: the discount is 0.
+ */
+export const itemsSum = (subtotal: number, discount = 0): number =>
+  Math.max(0, subtotal - discount);
+
 /** UZS float (DB) → butun so'm. Narx kasr bo'lsa yaxlitlanadi. */
 export const toSum = (value: number): number => Math.round(value);
 

@@ -14,7 +14,10 @@
 #    several venues, cascade on delete),
 # 6. before $POS_MIGRATION (default: pos_wave15) gives the venue an enabled iiko integration with a sent
 #    and a queued order and a stop list, then checks they survive it: the order sent before is marked
-#    confirmed, the stop rows keep the whole dish, one row per branch/dish/size is enforced.
+#    confirmed, the stop rows keep the whole dish, one row per branch/dish/size is enforced,
+# 7. before $DELIVERY_V2_MIGRATION gives five venues wave 19 delivery rules (only zones, only distance rules,
+#    only a default rule with and without a per-km price, everything together) and checks the venue settings,
+#    the zones and branch.delivery_enabled they become (docs/DELIVERY.md, section 12).
 #
 # DATABASE_URL must point at an EMPTY scratch database: the script refuses to run otherwise.
 # Needs psql and the project's dependencies (npx prisma). Exit code 1 on any mismatch.
@@ -23,6 +26,7 @@ set -euo pipefail
 : "${DATABASE_URL:?set DATABASE_URL to an empty scratch database}"
 TARGET_MIGRATION="${TARGET_MIGRATION:-20261031120000_channels_publication}"
 POS_MIGRATION="${POS_MIGRATION:-20261120090000_pos_wave15}"
+DELIVERY_V2_MIGRATION="${DELIVERY_V2_MIGRATION:-20261208090000_delivery_v2}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PSQL=(psql --dbname="$DATABASE_URL" -v ON_ERROR_STOP=1 -qtA)
 
@@ -116,6 +120,80 @@ values ('00000000-0000-4000-8000-000000000401', '00000000-0000-4000-8000-0000000
   '00000000-0000-4000-8000-0000000000e1', 0);
 SQL
 
+echo "== applying the migrations before $DELIVERY_V2_MIGRATION"
+mkdir -p "$tmp/dv2/prisma/migrations"
+cp "$ROOT/prisma/schema.prisma" "$ROOT/prisma/migrations/migration_lock.toml" "$tmp/dv2/prisma/"
+for dir in "$ROOT"/prisma/migrations/*/; do
+  name="$(basename "$dir")"
+  if [[ "$name" < "$DELIVERY_V2_MIGRATION" ]]; then
+    cp -r "$dir" "$tmp/dv2/prisma/migrations/$name"
+  fi
+done
+if [ ! -d "$ROOT/prisma/migrations/$DELIVERY_V2_MIGRATION" ]; then
+  echo "FAIL: migration $DELIVERY_V2_MIGRATION not found" >&2
+  exit 1
+fi
+npx prisma migrate deploy --schema "$tmp/dv2/prisma/schema.prisma"
+
+echo "== inserting wave 19 delivery rules of five venues (state before $DELIVERY_V2_MIGRATION)"
+# 701: only branch zones (zb2 takes no deliveries); 702: only distance rules (db1 has more orders in 90 days);
+# 703: only a default rule without a per-km price (fb2 takes no deliveries); 704: only a default rule with one;
+# 705: everything together. Mant (the first venue) has its zones from delivery_pricing.
+"${PSQL[@]}" <<'SQL'
+insert into organization (id, name, slug, type, is_active) values
+  ('00000000-0000-4000-8000-000000000701', 'Zones', 'dv2-zones', 'cafe', true),
+  ('00000000-0000-4000-8000-000000000702', 'Distance', 'dv2-distance', 'cafe', true),
+  ('00000000-0000-4000-8000-000000000703', 'Fixed default', 'dv2-fixed', 'cafe', true),
+  ('00000000-0000-4000-8000-000000000704', 'Per-km default', 'dv2-perkm', 'cafe', true),
+  ('00000000-0000-4000-8000-000000000705', 'All', 'dv2-all', 'cafe', true);
+insert into branch (id, organization_id, title, address, latitude, longitude, accepts_delivery, updated_at) values
+  ('00000000-0000-4000-8000-000000000711', '00000000-0000-4000-8000-000000000701', 'zb1', 'T', 41.30, 69.25, true, now()),
+  ('00000000-0000-4000-8000-000000000712', '00000000-0000-4000-8000-000000000701', 'zb2', 'T', 41.32, 69.27, false, now()),
+  ('00000000-0000-4000-8000-000000000721', '00000000-0000-4000-8000-000000000702', 'db1', 'T', 41.30, 69.25, true, now()),
+  ('00000000-0000-4000-8000-000000000722', '00000000-0000-4000-8000-000000000702', 'db2', 'T', 41.35, 69.30, true, now()),
+  ('00000000-0000-4000-8000-000000000731', '00000000-0000-4000-8000-000000000703', 'fb1', 'T', 41.30, 69.25, true, now()),
+  ('00000000-0000-4000-8000-000000000732', '00000000-0000-4000-8000-000000000703', 'fb2', 'T', 41.31, 69.26, false, now()),
+  ('00000000-0000-4000-8000-000000000741', '00000000-0000-4000-8000-000000000704', 'pb1', 'T', 41.30, 69.25, true, now()),
+  ('00000000-0000-4000-8000-000000000751', '00000000-0000-4000-8000-000000000705', 'ab1', 'T', 41.30, 69.25, true, now()),
+  ('00000000-0000-4000-8000-000000000752', '00000000-0000-4000-8000-000000000705', 'ab2', 'T', 41.36, 69.31, true, now());
+insert into branch_delivery_zone (id, branch_id, position, polygon, price, min_order, free_from) values
+  ('00000000-0000-4000-8000-000000000781', '00000000-0000-4000-8000-000000000711', 5, '[[41.2,69.2],[41.2,69.3],[41.4,69.3]]', 12000, 30000, 200000),
+  ('00000000-0000-4000-8000-000000000782', '00000000-0000-4000-8000-000000000711', 2, '[[41.25,69.2],[41.25,69.3],[41.35,69.3],[41.35,69.2]]', 10000, 0, null),
+  ('00000000-0000-4000-8000-000000000783', '00000000-0000-4000-8000-000000000712', 0, '[[41.2,69.2],[41.2,69.3],[41.4,69.3]]', 9000, 0, null),
+  ('00000000-0000-4000-8000-000000000784', '00000000-0000-4000-8000-000000000751', 0, '[[41.2,69.2],[41.2,69.3],[41.4,69.3]]', 15000, 0, null);
+insert into branch_delivery_distance (branch_id, base_price, included_km, price_per_km, max_km, min_order, free_from) values
+  ('00000000-0000-4000-8000-000000000721', 8000, 2.4, 1500, 5, 0, null),
+  ('00000000-0000-4000-8000-000000000722', 9000, 3, 2000, 7, 40000, 150000),
+  ('00000000-0000-4000-8000-000000000751', 5000, 1, 1000, 3, 0, null),
+  ('00000000-0000-4000-8000-000000000752', 5500, 1, 1000, 4.5, 0, null);
+insert into delivery_area (organization_id, base_price, included_km, price_per_km, min_order, free_from, updated_at) values
+  ('00000000-0000-4000-8000-000000000703', 12000, 3, 0, 50000, null, now()),
+  ('00000000-0000-4000-8000-000000000704', 7000, 2, 1000, 0, null, now()),
+  ('00000000-0000-4000-8000-000000000705', 6000, 1, 500, 0, null, now());
+insert into delivery_area_part (id, organization_id, position, source, geometry) values
+  ('00000000-0000-4000-8000-000000000791', '00000000-0000-4000-8000-000000000703', 0, 'custom', '[[[41.1,69.0],[41.1,69.5],[41.5,69.5],[41.5,69.0]]]'),
+  ('00000000-0000-4000-8000-000000000792', '00000000-0000-4000-8000-000000000704', 0, 'custom', '[[[41.1,69.0],[41.1,69.5],[41.5,69.5],[41.5,69.0]]]'),
+  ('00000000-0000-4000-8000-000000000793', '00000000-0000-4000-8000-000000000705', 0, 'custom', '[[[41.1,69.0],[41.1,69.5],[41.5,69.5],[41.5,69.0]]]');
+insert into customer (id, phone, name, organization_id, updated_at)
+values ('00000000-0000-4000-8000-0000000007f1', '+998901234500', 'Guest', '00000000-0000-4000-8000-000000000702', now());
+insert into customer_order (id, number, organization_id, customer_id, branch_id, status, fulfillment, idempotency_key,
+  request_hash, phone, payment_method, payment_status, currency, subtotal, total, updated_at)
+values
+  ('00000000-0000-4000-8000-0000000007c1', 1, '00000000-0000-4000-8000-000000000702', '00000000-0000-4000-8000-0000000007f1',
+   '00000000-0000-4000-8000-000000000721', 'completed', 'delivery', 'dv2-1', 'h', '+998901234500', 'cash', 'not_required', 'UZS', 50000, 50000, now()),
+  ('00000000-0000-4000-8000-0000000007c2', 2, '00000000-0000-4000-8000-000000000702', '00000000-0000-4000-8000-0000000007f1',
+   '00000000-0000-4000-8000-000000000721', 'completed', 'delivery', 'dv2-2', 'h', '+998901234500', 'cash', 'not_required', 'UZS', 50000, 50000, now()),
+  ('00000000-0000-4000-8000-0000000007c3', 3, '00000000-0000-4000-8000-000000000702', '00000000-0000-4000-8000-0000000007f1',
+   '00000000-0000-4000-8000-000000000722', 'completed', 'delivery', 'dv2-3', 'h', '+998901234500', 'cash', 'not_required', 'UZS', 50000, 50000, now()),
+  ('00000000-0000-4000-8000-0000000007c4', 4, '00000000-0000-4000-8000-000000000702', '00000000-0000-4000-8000-0000000007f1',
+   '00000000-0000-4000-8000-000000000722', 'completed', 'delivery', 'dv2-4', 'h', '+998901234500', 'cash', 'not_required', 'UZS', 50000, 50000, now()),
+  ('00000000-0000-4000-8000-0000000007c5', 5, '00000000-0000-4000-8000-000000000702', '00000000-0000-4000-8000-0000000007f1',
+   '00000000-0000-4000-8000-000000000722', 'completed', 'delivery', 'dv2-5', 'h', '+998901234500', 'cash', 'not_required', 'UZS', 50000, 50000, now());
+-- db2 has more orders in total, but two of them are older than 90 days and do not count
+update customer_order set created_at = now() - interval '120 days'
+where id in ('00000000-0000-4000-8000-0000000007c4', '00000000-0000-4000-8000-0000000007c5');
+SQL
+
 echo "== applying the remaining migrations"
 npx prisma migrate deploy
 
@@ -141,7 +219,7 @@ if [ "$orders" != '0|300|100|own|t|f' ]; then
 fi
 
 # The venue zone with its fee and minimum is now the first zone of every branch
-zones="$("${PSQL[@]}" -c "select string_agg(branch_id || ':' || position || ':' || price || ':' || min_order || ':' || coalesce(free_from::text, 'NULL') || ':' || jsonb_array_length(polygon), ',' order by branch_id) from branch_delivery_zone")"
+zones="$("${PSQL[@]}" -c "select string_agg(branch_id || ':' || position || ':' || price || ':' || min_order || ':' || coalesce(free_from::text, 'NULL') || ':' || jsonb_array_length(polygon), ',' order by branch_id) from branch_delivery_zone where branch_id in ('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2')")"
 expected_zones='00000000-0000-4000-8000-0000000000a1:0:10000:50000:NULL:3,00000000-0000-4000-8000-0000000000a2:0:10000:50000:NULL:3'
 if [ "$zones" != "$expected_zones" ]; then
   echo "FAIL: branch delivery zones are '$zones', expected '$expected_zones'" >&2
@@ -238,7 +316,37 @@ if [ "$kept" != "2" ]; then
   exit 1
 fi
 
+echo "== delivery settings and zones after $DELIVERY_V2_MIGRATION"
+# venue:mode|fixed|base|included km|per km|step|coefficient; a venue with wave 19 rules keeps straight lines (1000)
+dsettings="$("${PSQL[@]}" -c "select string_agg(right(o.id, 3) || ':' || s.pricing_mode || '|' || s.fixed_price || '|' || s.base_price || '|' || s.included_km || '|' || s.per_km_price || '|' || s.rounding_step || '|' || s.distance_coeff_permille, ',' order by o.id) from delivery_settings s join organization o on o.id = s.organization_id")"
+expected_dsettings='001:zone|0|0|3|0|100|1000,701:zone|0|0|3|0|1000|1000,702:distance|0|8000|2|1500|1000|1000,703:fixed|12000|12000|3|0|1000|1000,704:distance|0|7000|2|1000|1000|1000,705:zone|0|6000|1|500|1000|1000'
+if [ "$dsettings" != "$expected_dsettings" ]; then
+  echo "FAIL: delivery_settings are '$dsettings', expected '$expected_dsettings'" >&2
+  exit 1
+fi
+# branch:position:name:price:min:free:points (NULL = the whole delivery area):active
+dzones="$("${PSQL[@]}" -c "select string_agg(right(branch_id, 3) || ':' || position || ':' || name || ':' || coalesce(price::text, 'NULL') || ':' || coalesce(min_order_sum::text, 'NULL') || ':' || coalesce(free_from_sum::text, 'NULL') || ':' || coalesce(jsonb_array_length(polygon)::text, 'NULL') || ':' || is_active, ',' order by branch_id, position) from delivery_zone")"
+expected_dzones='0a1:0:Зона 1:10000:50000:NULL:3:true,0a2:0:Зона 1:10000:50000:NULL:3:true,711:0:Зона 1:10000:NULL:NULL:4:true,711:1:Зона 2:12000:30000:200000:3:true,712:0:Зона 1:9000:NULL:NULL:3:true,721:0:До 5 км:8000:NULL:NULL:64:true,722:0:До 7 км:9000:40000:150000:64:true,731:0:Вся зона доставки:12000:50000:NULL:NULL:true,741:0:Вся зона доставки:7000:NULL:NULL:NULL:true,751:0:Зона 1:15000:NULL:NULL:3:true,751:1:До 3 км:5000:NULL:NULL:64:true,751:2:Вся зона доставки:6000:NULL:NULL:NULL:true,752:0:До 4,5 км:5500:NULL:NULL:64:true,752:1:Вся зона доставки:6000:NULL:NULL:NULL:true'
+if [ "$dzones" != "$expected_dzones" ]; then
+  echo "FAIL: delivery zones are '$dzones', expected '$expected_dzones'" >&2
+  exit 1
+fi
+# The circle of db1 (5 km) starts due north of the branch: 41.30 + 5000 / 111320
+circle="$("${PSQL[@]}" -c "select polygon->0 from delivery_zone where branch_id = '00000000-0000-4000-8000-000000000721'")"
+if [ "$circle" != '[41.344916, 69.250000]' ]; then
+  echo "FAIL: the distance circle of db1 starts at '$circle'" >&2
+  exit 1
+fi
+enabled="$("${PSQL[@]}" -c "select string_agg(right(id, 3) || ':' || delivery_enabled, ',' order by id) from branch")"
+expected_enabled='0a1:true,0a2:true,711:true,712:false,721:true,722:true,731:true,732:false,741:true,751:true,752:true'
+if [ "$enabled" != "$expected_enabled" ]; then
+  echo "FAIL: branch.delivery_enabled is '$enabled', expected '$expected_enabled'" >&2
+  exit 1
+fi
+must_fail "a second whole-area zone on one branch" \
+  "insert into delivery_zone (id, branch_id, name, position, is_active, updated_at) values ('00000000-0000-4000-8000-0000000007e1', '00000000-0000-4000-8000-000000000731', 'x', 9, true, now())"
+
 echo "== schema matches the datamodel"
 npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$ROOT/prisma/schema.prisma" --exit-code
 
-echo "OK: $TARGET_MIGRATION, $POS_MIGRATION and later migrations apply on a non-empty database with correct defaults"
+echo "OK: $TARGET_MIGRATION, $POS_MIGRATION, $DELIVERY_V2_MIGRATION and later migrations apply on a non-empty database with correct defaults"

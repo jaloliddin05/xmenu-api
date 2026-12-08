@@ -20,7 +20,7 @@ interface FakeBranch {
   latitude: number;
   longitude: number;
   accepts_pickup: boolean;
-  accepts_delivery: boolean;
+  delivery_enabled: boolean;
   working_hours: { is_closed: boolean }[];
 }
 
@@ -46,8 +46,11 @@ interface Venue {
   };
   /** Enabled online providers */
   providers: string[];
-  /** Parts of the venue delivery area that has its default price (delivery_area_part.count) */
+  /** Parts of the venue delivery area (delivery_area_part.count) */
   areaParts: number;
+  /** delivery_settings.pricing_mode and the ids of active zones without a price */
+  pricingMode?: 'fixed' | 'zone' | 'distance' | 'zone_distance';
+  unpricedZones?: string[];
 }
 
 const HOURS = Array.from({ length: 7 }, () => ({ is_closed: false }));
@@ -56,7 +59,7 @@ const BRANCH: FakeBranch = {
   latitude: 41.31,
   longitude: 69.24,
   accepts_pickup: true,
-  accepts_delivery: true,
+  delivery_enabled: true,
   working_hours: HOURS,
 };
 
@@ -198,6 +201,22 @@ describe('Organization channels and publication (owner)', () => {
       count: jest.fn(async ({ where }) => {
         await tick();
         return venues[where.organization_id].areaParts;
+      }),
+    },
+    delivery_settings: {
+      findUnique: jest.fn(async ({ where }) => {
+        await tick();
+        return {
+          pricing_mode: venues[where.organization_id].pricingMode ?? 'fixed',
+        };
+      }),
+    },
+    delivery_zone: {
+      findMany: jest.fn(async ({ where }) => {
+        await tick();
+        return (venues[where.branch.organization_id].unpricedZones ?? []).map(
+          (id) => ({ id }),
+        );
       }),
     },
     organization_telegram_bot: {
@@ -381,7 +400,7 @@ describe('Organization channels and publication (owner)', () => {
         (v) =>
           Object.assign(v.branches[0], {
             accepts_pickup: false,
-            accepts_delivery: false,
+            delivery_enabled: false,
           }),
         'branch',
       ],
@@ -435,15 +454,31 @@ describe('Organization channels and publication (owner)', () => {
       expect(res.body.ready).toBe(false);
     });
 
-    it('the venue delivery area prices delivery; branches need no rules of their own', async () => {
+    it('the venue delivery area and a delivering branch price delivery in a mode without zone prices', async () => {
       venues[ORG_A] = ready(ORG_A);
+      venues[ORG_A].unpricedZones = ['z1'];
       const res = await get().expect(200);
       expect(status(res.body).delivery_pricing).toBe('done');
     });
 
+    it.each(['zone', 'zone_distance'] as const)(
+      'mode %s: an active zone without a price leaves delivery pricing todo',
+      async (mode) => {
+        venues[ORG_A] = ready(ORG_A);
+        venues[ORG_A].pricingMode = mode;
+        venues[ORG_A].unpricedZones = ['z1'];
+        const res = await get().expect(200);
+        expect(status(res.body).delivery_pricing).toBe('todo');
+        expect(res.body.ready).toBe(false);
+        venues[ORG_A].unpricedZones = [];
+        const priced = await get().expect(200);
+        expect(status(priced.body).delivery_pricing).toBe('done');
+      },
+    );
+
     it('pickup-only branches need no delivery pricing', async () => {
       venues[ORG_A] = ready(ORG_A);
-      venues[ORG_A].branches[0].accepts_delivery = false;
+      venues[ORG_A].branches[0].delivery_enabled = false;
       venues[ORG_A].areaParts = 0;
       const res = await get().expect(200);
       expect(status(res.body).delivery_pricing).toBe('not_required');
@@ -464,7 +499,7 @@ describe('Organization channels and publication (owner)', () => {
 
     it('pickup-only branches need no payment method at delivery', async () => {
       venues[ORG_A] = ready(ORG_A);
-      venues[ORG_A].branches[0].accepts_delivery = false;
+      venues[ORG_A].branches[0].delivery_enabled = false;
       venues[ORG_A].payment.courier_mode = 'external';
       const res = await get().expect(200);
       expect(status(res.body).delivery_payment).toBe('not_required');

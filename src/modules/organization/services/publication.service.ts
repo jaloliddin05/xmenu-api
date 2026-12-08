@@ -19,6 +19,10 @@ import { TelegramBotProfileService } from 'src/modules/telegram/telegram-bot-pro
 import { deliveryPaymentMethods } from 'src/modules/order/domain/delivery-payment';
 import { readDeliveryPayment } from 'src/modules/order/services/delivery-payment-state';
 import { deliveryAreaIsSet } from 'src/modules/delivery/services/delivery-area.service';
+import {
+  pricesByZone,
+  unpricedActiveZones,
+} from 'src/modules/delivery/services/delivery-settings.service';
 
 type Db = Prisma.TransactionClient;
 
@@ -243,6 +247,7 @@ export class PublicationService {
       botConnected,
       payment,
       hasDeliveryArea,
+      unpricedZones,
     ] = await Promise.all([
       db.organization.findUnique({
         where: { id: organizationId },
@@ -271,13 +276,14 @@ export class PublicationService {
           latitude: true,
           longitude: true,
           accepts_pickup: true,
-          accepts_delivery: true,
+          delivery_enabled: true,
           working_hours: { select: { is_closed: true } },
         },
       }),
       this.botConnected(db, organizationId),
       readDeliveryPayment(db, organizationId),
       deliveryAreaIsSet(db, organizationId),
+      this.unpricedZones(db, organizationId),
     ]);
     if (!org)
       throw new AppException('not_found', {
@@ -294,13 +300,24 @@ export class PublicationService {
         hasHours: b.working_hours.some((d) => !d.is_closed),
         hasCoordinates: !(b.latitude === 0 && b.longitude === 0),
         acceptsPickup: b.accepts_pickup,
-        acceptsDelivery: b.accepts_delivery,
+        deliveryEnabled: b.delivery_enabled,
       })),
       hasDeliveryArea,
+      unpricedZones,
       botConnected,
       hasDeliveryPaymentMethod:
         deliveryPaymentMethods(payment, payment.providers).length > 0,
     };
+  }
+
+  /** Active zones without a price, counted only while the venue mode prices by zone. */
+  private async unpricedZones(db: Db, organizationId: string): Promise<number> {
+    const settings = await db.delivery_settings.findUnique({
+      where: { organization_id: organizationId },
+      select: { pricing_mode: true },
+    });
+    if (!settings || !pricesByZone(settings.pricing_mode)) return 0;
+    return (await unpricedActiveZones(db, organizationId)).length;
   }
 
   private async botConnected(db: Db, organizationId: string): Promise<boolean> {

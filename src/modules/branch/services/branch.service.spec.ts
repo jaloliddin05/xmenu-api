@@ -2,8 +2,8 @@ import { BranchService, toBranchView } from './branch.service';
 
 describe('BranchService: delivery site revalidation', () => {
   const ORG = 'org-1';
-  const make = (owned = true) => {
-    const prisma = {
+  const make = (owned = true, activeZones = 0) => {
+    const prisma: any = {
       branch: {
         create: jest.fn(async ({ data }) => ({ id: 'b-1', ...data })),
         update: jest.fn(async ({ where, data }) => ({ id: where.id, ...data })),
@@ -11,10 +11,13 @@ describe('BranchService: delivery site revalidation', () => {
         findFirst: jest.fn(async () => (owned ? { id: 'b-1' } : null)),
       },
       customer_order: { count: jest.fn(async () => 0) },
+      delivery_zone: { count: jest.fn(async () => activeZones) },
+      $queryRaw: jest.fn(async () => [{ id: 'b-1' }]),
+      $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
     };
     const revalidate = { addRevalidationJob: jest.fn() };
     return {
-      service: new BranchService(prisma as any, revalidate as any),
+      service: new BranchService(prisma, revalidate as any),
       revalidate,
     };
   };
@@ -40,6 +43,27 @@ describe('BranchService: delivery site revalidation', () => {
     expect(prisma.branch.update.mock.calls[0][0].data.phone).toBeNull();
     await service.update(ORG, 'b-1', { title: 'B' } as any);
     expect(prisma.branch.update.mock.calls[1][0].data.phone).toBeUndefined();
+  });
+
+  it('delivery is switched on only with an active zone (delivery_enabled_without_zone)', async () => {
+    const none = make(true, 0);
+    await expect(
+      none.service.create(ORG, { title: 'A', deliveryEnabled: true } as any),
+    ).rejects.toMatchObject({ code: 'delivery_enabled_without_zone' });
+    await expect(
+      none.service.update(ORG, 'b-1', { deliveryEnabled: true } as any),
+    ).rejects.toMatchObject({ code: 'delivery_enabled_without_zone' });
+    // Switching it off, or any other change, needs no zone
+    await none.service.update(ORG, 'b-1', { deliveryEnabled: false } as any);
+
+    const zoned = make(true, 1);
+    const prisma = (zoned.service as any).prisma;
+    await zoned.service.update(ORG, 'b-1', { deliveryEnabled: true } as any);
+    // Read under the branch row lock the zone writes take
+    expect(prisma.$queryRaw).toHaveBeenCalled();
+    expect(prisma.branch.update.mock.calls[0][0].data.delivery_enabled).toBe(
+      true,
+    );
   });
 
   it('schedules nothing for a branch of another venue', async () => {

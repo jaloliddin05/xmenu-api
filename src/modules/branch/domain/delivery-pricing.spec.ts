@@ -5,12 +5,12 @@ import {
   DistanceRule,
   LatLng,
   parseZone,
-  pointInPolygon,
   priceDelivery,
   rateFor,
   roundUpToStep,
   ZoneRule,
 } from './delivery-pricing';
+import { pointInRings } from '../../delivery/domain/geometry';
 
 // A square around central Tashkent
 const square: LatLng[] = [
@@ -52,11 +52,11 @@ const rules = (r: Partial<DeliveryRules>): DeliveryRules => ({
   ...r,
 });
 
-describe('pointInPolygon', () => {
+describe('pointInRings on one zone ring', () => {
   it('inside / outside', () => {
-    expect(pointInPolygon(41.3, 69.25, square)).toBe(true);
-    expect(pointInPolygon(41.5, 69.25, square)).toBe(false);
-    expect(pointInPolygon(41.3, 69.5, square)).toBe(false);
+    expect(pointInRings(41.3, 69.25, [square])).toBe(true);
+    expect(pointInRings(41.5, 69.25, [square])).toBe(false);
+    expect(pointInRings(41.3, 69.5, [square])).toBe(false);
   });
 
   it('works for a concave polygon (notch is outside)', () => {
@@ -70,8 +70,8 @@ describe('pointInPolygon', () => {
       [10, 4],
       [10, 0],
     ];
-    expect(pointInPolygon(5, 5, c)).toBe(false); // in the notch
-    expect(pointInPolygon(2, 2, c)).toBe(true);
+    expect(pointInRings(5, 5, [c])).toBe(false); // in the notch
+    expect(pointInRings(2, 2, [c])).toBe(true);
   });
 });
 

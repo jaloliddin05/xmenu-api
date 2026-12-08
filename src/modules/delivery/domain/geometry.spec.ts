@@ -43,6 +43,15 @@ describe('pointInRings (even-odd over the rings of a part)', () => {
     expect(inside([42.5, 70.5], rings)).toBe(false);
   });
 
+  it('the boundary is inside: a point on an edge or a vertex (docs/DELIVERY.md, section 4)', () => {
+    expect(inside([41, 69.5], [OUTER])).toBe(true);
+    expect(inside([41.5, 70], [OUTER])).toBe(true);
+    expect(inside([42, 70], [OUTER])).toBe(true);
+    expect(inside([41, 70.0001], [OUTER])).toBe(false);
+    // On the edge of a hole: the boundary of the part, still served
+    expect(inside([41.4, 69.5], [OUTER, HOLE])).toBe(true);
+  });
+
   it('several parts: inside any one of them', () => {
     const parts = [[OUTER], [EXCLAVE]];
     const inArea = (p: LatLng) => parts.some((rings) => inside(p, rings));
@@ -147,7 +156,8 @@ describe('rounding and bbox', () => {
 });
 
 // Shared with xmenu-backend geometry.spec.ts, xmenu-dashboard geometry.test.js and xmenu-client deliveryArea.test.js:
-// the same rings, points and expectations in all three (edge and vertex cases follow the backend formula).
+// the same rings, points and expectations in all three. A point on an edge or a vertex is inside (docs/DELIVERY.md,
+// section 4, wave 23); the frontend copies follow in 23B and 23C.
 describe('shared cases', () => {
   const SKEW: Ring = [
     [0, 0],
@@ -166,16 +176,16 @@ describe('shared cases', () => {
     ['skew ring, outside', [0.2, 3], SKEW, false],
     ['at the latitude of a vertex, inside', [1, 3.9], SKEW, true],
     ['at the latitude of a vertex, outside', [1, 4.1], SKEW, false],
-    ['at a vertex', [1, 4], SKEW, false],
-    ['at the first vertex', [0, 0], SKEW, false],
+    ['at a vertex', [1, 4], SKEW, true],
+    ['at the first vertex', [0, 0], SKEW, true],
     ['on the extension of a horizontal edge, right', [0, 3], SQ, false],
     ['on the extension of a horizontal edge, left', [0, -1], SQ, false],
     ['on the extension of the top edge, right', [2, 3], SQ, false],
     ['on the extension of the top edge, left', [2, -1], SQ, false],
     ['on the bottom edge', [0, 1], SQ, true],
-    ['on the top edge', [2, 1], SQ, false],
+    ['on the top edge', [2, 1], SQ, true],
     ['on the left edge', [1, 0], SQ, true],
-    ['on the right edge', [1, 2], SQ, false],
+    ['on the right edge', [1, 2], SQ, true],
   ];
   it.each(SHARED_CASES)('%s', (_name, point, ring, expected) => {
     expect(pointInRings(point[0], point[1], [ring])).toBe(expected);

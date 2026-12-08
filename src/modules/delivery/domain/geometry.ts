@@ -24,8 +24,24 @@ export function pointInRing(lat: number, lng: number, ring: Ring): boolean {
   return inside;
 }
 
-/** Even-odd over every ring of the part: inside an odd number of rings. */
+/** The point lies on an edge of the ring (vertices included). */
+export function onRingEdge(lat: number, lng: number, ring: Ring): boolean {
+  const p: LatLng = [lat, lng];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    if (orientation(a, b, p) === 0 && onSegment(a, b, p)) return true;
+  }
+  return false;
+}
+
+/**
+ * The one containment test for the venue area and the branch zones (docs/DELIVERY.md, section 4): a point on
+ * an edge of any ring is inside (the boundary is served), otherwise even-odd over every ring: inside an odd
+ * number of rings.
+ */
 export function pointInRings(lat: number, lng: number, rings: Ring[]): boolean {
+  if (rings.some((ring) => onRingEdge(lat, lng, ring))) return true;
   let inside = false;
   for (const ring of rings) if (pointInRing(lat, lng, ring)) inside = !inside;
   return inside;

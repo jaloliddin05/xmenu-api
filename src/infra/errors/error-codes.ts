@@ -269,8 +269,43 @@ export const ERROR_CODES = spec({
   delivery_fee_changed: {
     status: 409,
     message: 'Delivery fee has changed',
-    when: '`expectedDeliveryFee` не совпал с ценой доставки по текущим правилам филиала; новая цена в `details`',
-    details: ['deliveryFee', 'freeFrom', 'minOrder', 'total'],
+    when: '`expectedDeliveryFee` не совпал с ценой доставки по текущим настройкам; новый расчёт в `details` (поля ответа `GET /delivery/quote` и `total`)',
+    details: [
+      'branchId',
+      'zoneId',
+      'distanceM',
+      'fee',
+      'feeBeforeFree',
+      'isFree',
+      'freeFromSum',
+      'freeRemaining',
+      'minOrderSum',
+      'shortfall',
+      'total',
+    ],
+  },
+  zone_price_required: {
+    status: 422,
+    message: 'Delivery zone needs a price',
+    when: 'Режим цены `zone` или `zone_distance`, а у активной зоны нет цены; `details.zoneIds`: зоны без цены',
+    details: ['zoneIds'],
+  },
+  delivery_zone_limit: {
+    status: 409,
+    message: 'Too many delivery zones',
+    when: 'У филиала уже 20 зон доставки; `details.limit`',
+    details: ['limit'],
+  },
+  delivery_zone_invalid_polygon: {
+    status: 422,
+    message: 'Delivery zone polygon is invalid',
+    when: 'Контур зоны не годится: меньше 3 или больше 500 точек, точка вне Узбекистана, самопересечение, вторая «Вся зона доставки» у филиала; причина в `fields[].code`',
+    fields: true,
+  },
+  delivery_enabled_without_zone: {
+    status: 422,
+    message: 'Delivery needs an active zone',
+    when: 'Доставку филиала нельзя включить или оставить включённой без активной зоны (включение, выключение или удаление последней зоны)',
   },
   min_order_not_reached: {
     status: 422,
@@ -281,7 +316,7 @@ export const ERROR_CODES = spec({
   out_of_delivery_zone: {
     status: 422,
     message: 'Address is outside the delivery zone',
-    when: 'Ни один филиал с правилами доставки не доставляет на этот адрес (вне зон и дальше максимального расстояния) или у адреса нет координат',
+    when: 'Адрес вне общей зоны доставки заведения или вне активных зон филиалов с доставкой, или у адреса нет координат',
   },
   fulfillment_unavailable: {
     status: 422,
@@ -409,7 +444,7 @@ export const ERROR_CODES = spec({
   delivery_not_configured: {
     status: 422,
     message: 'Delivery pricing is not set',
-    when: 'Ни у одного филиала с доставкой нет правил стоимости (зон или правила по расстоянию)',
+    when: 'Доставка не настроена: у заведения нет общей зоны доставки или ни у одного филиала доставка не включена с активной зоной',
   },
   ordering_channel_disabled: {
     status: 422,

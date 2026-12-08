@@ -1,4 +1,7 @@
 /**
+ * Wave 19 pricing, kept only for the deprecated GET/PUT /branch/:id/delivery-pricing routes and courier pay
+ * (dropped in 23E; delivery v2 is delivery/domain/delivery-fee.ts and delivery-choice.ts).
+ *
  * Delivery price of a branch for an address (docs/DELIVERY.md, "Стоимость доставки и выбор филиала"). Pure
  * functions: the same rules serve the cart quote, the order and the owner's price check.
  *
@@ -11,6 +14,8 @@
  * The venue default rule (DefaultRule) prices addresses inside the venue delivery area that no branch rule
  * covers; choosing between them is order/domain/branch-choice.ts.
  */
+
+import { pointInRings } from '../../delivery/domain/geometry';
 
 /** [lat, lng] */
 export type LatLng = [number, number];
@@ -53,23 +58,6 @@ export type DeliveryPriceStep = (typeof DELIVERY_PRICE_STEPS)[number];
 /** A branch delivers only when the owner set at least one rule. */
 export const hasRules = (rules: DeliveryRules): boolean =>
   rules.zones.length > 0 || rules.distance !== null;
-
-/** Nuqta ko'pburchak ichidami (ray casting). polygon: [[lat, lng], ...] */
-export function pointInPolygon(
-  lat: number,
-  lng: number,
-  polygon: LatLng[],
-): boolean {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const [yi, xi] = polygon[i];
-    const [yj, xj] = polygon[j];
-    const crosses =
-      yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
-    if (crosses) inside = !inside;
-  }
-  return inside;
-}
 
 /** DB'dan kelgan JSON ni xavfsiz [lat, lng][] ga aylantiradi; yaroqsiz bo'lsa null. */
 export function parseZone(value: unknown): LatLng[] | null {
@@ -120,7 +108,7 @@ export function rateFor(
 ): BranchRate | null {
   const km = distanceKm(branchPoint, address);
   const zoneIndex = rules.zones.findIndex((z) =>
-    pointInPolygon(address[0], address[1], z.polygon),
+    pointInRings(address[0], address[1], [z.polygon]),
   );
   if (zoneIndex >= 0) return { rule: 'zone', zoneIndex, distanceKm: km };
   if (rules.distance && km <= rules.distance.maxKm + KM_EPSILON)

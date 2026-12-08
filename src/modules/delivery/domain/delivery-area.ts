@@ -56,7 +56,7 @@ const isPair = (p: unknown): p is [number, number] =>
   p.length === 2 &&
   p.every((n) => typeof n === 'number' && Number.isFinite(n));
 
-const inCountry = ([lat, lng]: LatLng) =>
+export const inCountry = ([lat, lng]: LatLng) =>
   lat >= COUNTRY_BOUNDS.minLat &&
   lat <= COUNTRY_BOUNDS.maxLat &&
   lng >= COUNTRY_BOUNDS.minLng &&

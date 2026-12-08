@@ -12,7 +12,6 @@ import { TelegramBotService } from '../telegram/telegram-bot.service';
 import { OpsNotifierService } from '../order/notifications/ops-notifier.service';
 import { REDIS } from 'src/infra/redis/redis.module';
 import { DeliveryAreaService } from '../delivery/services/delivery-area.service';
-import { DeliveryPricingService } from '../delivery/services/delivery-pricing.service';
 import { PaymentConfigService } from '../payment/services/payment-config.service';
 
 const FULL = '3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e';
@@ -22,6 +21,13 @@ const ZONE = [
   [41.361, 69.201],
   [41.37, 69.28],
   [41.345, 69.33],
+];
+/** The venue delivery area (one part, one ring) */
+const AREA = [
+  [41.2, 69.1],
+  [41.2, 69.4],
+  [41.5, 69.4],
+  [41.5, 69.1],
 ];
 
 const settings = (over: Record<string, unknown> = {}) => ({
@@ -52,31 +58,16 @@ const ordering = (courierMode = 'own', pay = { cash: true }) => ({
   payment_timeout_seconds: 900,
   max_active_orders: 5,
 });
-/** A delivering branch priced by one zone, or by the distance rule only (no zone to draw). */
-const zoneRules = (zone: number[][]) => ({
-  zones: [{ polygon: zone, price: 10000, minOrder: 0, freeFrom: null }],
-  distance: null,
-});
-const distanceRules = {
-  zones: [],
-  distance: {
-    basePrice: 8000,
-    includedKm: 2,
-    pricePerKm: 1000,
-    maxKm: 10,
-    minOrder: 0,
-    freeFrom: null,
-  },
-};
+/** Active zones of a branch as the branch query selects them; null = the whole delivery area */
+const zones = (...polygons: (number[][] | null)[]) =>
+  polygons.map((polygon) => ({ polygon }));
 
 describe('GET /tenant/config', () => {
   let app: INestApplication;
   let orgs: Record<string, any>;
   let orderRows: Record<string, any>;
   let branches: Record<string, any[]>;
-  // DeliveryPricingService.pricedDeliveryBranches: rules of the delivering branches that have any
-  let priced: Record<string, { zones: any[]; distance: any }[]>;
-  // DeliveryAreaService.isSet: venues with a delivery area and its default price
+  // DeliveryAreaService.parts: venues with a delivery area
   let areas: Set<string>;
   // PaymentConfigService.enabledProviders: the connected online providers
   let providers: Record<string, string[]>;
@@ -96,9 +87,9 @@ describe('GET /tenant/config', () => {
       },
       branch: {
         findMany: jest.fn(async ({ where }) =>
-          (branches[where.organization_id] ?? []).filter(
-            (b) => b.is_active === where.is_active,
-          ),
+          (branches[where.organization_id] ?? [])
+            .filter((b) => b.is_active === where.is_active)
+            .map((b) => ({ delivery_enabled: false, zones: [], ...b })),
         ),
       },
     };
@@ -130,15 +121,10 @@ describe('GET /tenant/config', () => {
           },
         },
         {
-          provide: DeliveryPricingService,
-          useValue: {
-            pricedDeliveryBranches: async (id: string) =>
-              (priced[id] ?? []).map((rules, i) => ({ id: `b${i}`, rules })),
-          },
-        },
-        {
           provide: DeliveryAreaService,
-          useValue: { isSet: async (id: string) => areas.has(id) },
+          useValue: {
+            parts: async (id: string) => (areas.has(id) ? [[AREA]] : null),
+          },
         },
       ],
     });
@@ -214,12 +200,16 @@ describe('GET /tenant/config', () => {
       [OFF]: { id: OFF, slug: 'off', name: 'Off', is_active: false },
     };
     orderRows = { [FULL]: ordering(), [BARE]: ordering() };
-    priced = { [FULL]: [zoneRules(ZONE)] };
-    areas = new Set();
+    areas = new Set([FULL]);
     branches = {
       [FULL]: [
-        { is_active: true, accepts_delivery: true, accepts_pickup: false },
-        { is_active: true, accepts_delivery: false, accepts_pickup: true },
+        {
+          is_active: true,
+          delivery_enabled: true,
+          accepts_pickup: false,
+          zones: zones(ZONE),
+        },
+        { is_active: true, delivery_enabled: false, accepts_pickup: true },
       ],
     };
     app.get(TenantService).invalidate(FULL);
@@ -368,11 +358,16 @@ describe('GET /tenant/config', () => {
       published_at: new Date('2026-10-31T10:00:00Z'),
     });
 
-  it('offers delivery only when a delivering branch has pricing', async () => {
+  it('offers delivery only with the venue delivery area set', async () => {
     publishBare();
     branches[BARE] = [
-      { is_active: true, accepts_delivery: true, accepts_pickup: true },
-      { is_active: false, accepts_delivery: true, accepts_pickup: true },
+      {
+        is_active: true,
+        delivery_enabled: true,
+        accepts_pickup: true,
+        zones: zones(ZONE),
+      },
+      { is_active: false, delivery_enabled: true, accepts_pickup: true },
     ];
     const res = await config(BARE).expect(200);
     expect(res.body.fulfillment).toEqual({
@@ -385,27 +380,49 @@ describe('GET /tenant/config', () => {
       deliveryPaymentMethods: ['cash'],
       cashOnDelivery: true,
     });
-    // A distance rule alone is enough; there is no zone to draw
-    priced[BARE] = [distanceRules];
-    const priced2 = await config(BARE).expect(200);
-    expect(priced2.body.fulfillment.modes).toEqual(['delivery', 'pickup']);
-    expect(priced2.body.map.deliveryZones).toEqual([]);
-  });
-
-  it('the venue delivery area alone offers delivery, no branch rules needed', async () => {
-    publishBare();
-    branches[BARE] = [
-      { is_active: true, accepts_delivery: true, accepts_pickup: true },
-    ];
     areas.add(BARE);
-    const res = await config(BARE).expect(200);
-    expect(res.body.fulfillment).toMatchObject({
+    const priced = await config(BARE).expect(200);
+    expect(priced.body.fulfillment).toMatchObject({
       modes: ['delivery', 'pickup'],
       deliveryAvailable: true,
       deliveryUnavailableReason: null,
     });
+    expect(priced.body.map.deliveryZones).toEqual([ZONE]);
+  });
+
+  it('a "whole delivery area" zone has nothing to draw, the map centers on the venue area', async () => {
+    publishBare();
+    Object.assign(orgs[BARE].settings, { map_zoom: null });
+    branches[BARE] = [
+      {
+        is_active: true,
+        delivery_enabled: true,
+        accepts_pickup: true,
+        zones: zones(null),
+      },
+    ];
+    areas.add(BARE);
+    const res = await config(BARE).expect(200);
+    expect(res.body.fulfillment.modes).toEqual(['delivery', 'pickup']);
     // The area geometry is not in the config: the guest reads GET /delivery/area
     expect(res.body.map.deliveryZones).toEqual([]);
+    expect(res.body.map.centerSource).toBe('zone');
+    expect(res.body.map.center[0]).toBeCloseTo(41.35, 6);
+    expect(res.body.map.center[1]).toBeCloseTo(69.25, 6);
+  });
+
+  it('a branch with delivery on but no active zone does not deliver', async () => {
+    publishBare();
+    branches[BARE] = [
+      { is_active: true, delivery_enabled: true, accepts_pickup: true },
+    ];
+    areas.add(BARE);
+    const res = await config(BARE).expect(200);
+    expect(res.body.fulfillment).toMatchObject({
+      modes: ['pickup'],
+      deliveryOffered: false,
+      deliveryUnavailableReason: 'not_offered',
+    });
   });
 
   it('external couriers only: no cash on delivery', async () => {
@@ -444,9 +461,14 @@ describe('GET /tenant/config', () => {
   it('says delivery is not offered when no active branch takes it, even if pickup works', async () => {
     publishBare();
     branches[BARE] = [
-      { is_active: true, accepts_delivery: false, accepts_pickup: true },
+      {
+        is_active: true,
+        delivery_enabled: false,
+        accepts_pickup: true,
+        zones: zones(ZONE),
+      },
     ];
-    priced[BARE] = [zoneRules(ZONE)];
+    areas.add(BARE);
     app.get(OrderSettingsService).invalidate(BARE);
     const res = await config(BARE).expect(200);
     expect(res.body.fulfillment).toEqual({
@@ -527,7 +549,6 @@ describe('GET /tenant/config', () => {
 
     it('centers on the branches when there is no zone, skipping (0, 0) and inactive ones', async () => {
       unsave();
-      priced[FULL] = [];
       branches[FULL] = [
         { is_active: true, latitude: 41.3, longitude: 69.2 },
         { is_active: true, latitude: 41.32, longitude: 69.3 },
@@ -550,7 +571,6 @@ describe('GET /tenant/config', () => {
 
     it('stays null for a venue with neither zone nor branch coordinates', async () => {
       unsave();
-      priced[FULL] = [];
       branches[FULL] = [{ is_active: true, latitude: 0, longitude: 0 }];
       const { map } = (await config(FULL).expect(200)).body;
       expect(map.center).toBeNull();
@@ -623,8 +643,14 @@ describe('GET /tenant/config', () => {
   it('ignores inactive branches', async () => {
     publishBare();
     branches[BARE] = [
-      { is_active: false, accepts_delivery: true, accepts_pickup: true },
+      {
+        is_active: false,
+        delivery_enabled: true,
+        accepts_pickup: true,
+        zones: zones(ZONE),
+      },
     ];
+    areas.add(BARE);
     expect((await config(BARE).expect(200)).body.fulfillment.modes).toEqual([]);
   });
 

@@ -49,7 +49,7 @@ Webhook'и Click/Payme переводят заказ `awaiting_payment → pendi
 ```
 
 * Цен в запросе нет. Сервер считает всё сам: цена блюда + цены выбранных
-  опций, цена доставки по правилам филиала (только delivery, `API.md`, «Стоимость доставки»), скидки.
+  опций, цена доставки по настройкам заведения и зоне (только delivery, `API.md`, «Стоимость доставки»), скидки.
 * Одно блюдо может идти несколькими элементами `items` с разными
   `modifiers` — это разные позиции заказа.
 * Сервер обязан проверить: блюдо/опции существуют и доступны; для каждой
@@ -59,8 +59,9 @@ Webhook'и Click/Payme переводят заказ `awaiting_payment → pendi
   способ оплаты включён у тенанта (`paymentMethod`: `cash` — оплата при получении, `click`, `payme`; доставка —
   способы из `deliveryPayment` заведения, `GET /checkout-config`; `card` больше не выбирается: всегда
   `422 payment_method_unavailable`, `../../docs/PAYMENTS.md`).
-* `expectedDeliveryFee` — цена доставки, которую клиент видел в корзине (`deliveryFee` из `GET /delivery/quote`).
-  Правила изменились → `409 delivery_fee_changed` с новой ценой; клиент показывает её и просит подтвердить.
+* `expectedDeliveryFee` — цена доставки, которую клиент видел в корзине (`fee` из `GET /delivery/quote`), для
+  delivery **обязательна** (нет → `400 validation_error`, поле `expectedDeliveryFee`). Сервер считает цену сам; не
+  совпала → `409 delivery_fee_changed` с новым расчётом; клиент показывает его и просит подтвердить.
 * `expectedTotal` — сумма, которую видел клиент. Не совпала → `409 price_changed`. У заведения с кассой iiko
   обязательна: цены меняются с каждым импортом меню (`400 validation_error`, поле `expectedTotal`, код `required`;
   `docs/API.md`, «Передача заказа в iiko»).
@@ -97,14 +98,16 @@ Webhook'и Click/Payme переводят заказ `awaiting_payment → pendi
   или просрочен → `403 miniapp_init_data_invalid`; режим `site` заголовок не смотрит. Бота нет при режиме
   `miniapp`/`both` → `503 telegram_unavailable`. Подробно: `API.md`, «Mini App и режимы доставки».
 * **Филиал.** pickup — `branchId` обязателен, филиал должен быть открыт; филиал без расписания →
-  `branch_hours_not_set`. delivery — из открытых филиалов с доставкой, чьи правила покрывают адрес, ближайший по
-  прямой; та же функция, что у `GET /delivery/quote`, поэтому цена в корзине и в заказе совпадает, пока правила не
-  изменились. Нет филиала с доставкой → `422 fulfillment_unavailable`; ни у одного нет правил →
-  `422 delivery_not_configured` (самовывоз работает; `GET /tenant/config` тогда не включает `delivery` в
-  `fulfillment.modes`); адрес без координат или вне правил всех филиалов → `422 out_of_delivery_zone`; покрывающие
-  закрыты → `409 branch_closed` (ближайшее `opensAt` среди них) или `422 branch_hours_not_set`.
-* **Цена доставки** фиксируется в заказе (`deliveryFee`) в момент оформления; минимальная сумма берётся из
-  действующего правила филиала (зоны или расстояния), у самовывоза — `minOrderPickup` заведения.
+  `branch_hours_not_set`. delivery — из открытых филиалов с доставкой, чья активная зона содержит адрес, ближайший по
+  прямой (`API.md`, «Выбор филиала и зоны»); та же функция, что у `GET /delivery/quote`, поэтому цена в корзине и в
+  заказе совпадает, пока настройки и зоны не изменились. Нет границы заведения или ни одного филиала с доставкой и
+  активной зоной → `422 delivery_not_configured` (самовывоз работает; `GET /tenant/config` тогда не включает
+  `delivery` в `fulfillment.modes`); адрес без координат, вне границы или вне зон всех филиалов →
+  `422 out_of_delivery_zone`; покрывающие закрыты → `409 branch_closed` (ближайшее `opensAt` среди них) или
+  `422 branch_hours_not_set`.
+* **Цена доставки** фиксируется в заказе (`deliveryFee`) в момент оформления вместе со снимком (зона, режим,
+  расстояние, цена до бесплатности; `API.md`, «Заказ с доставкой»); минимальная сумма — `minOrderSum` зоны, у
+  самовывоза — `minOrderPickup` заведения.
 * **Конкурентные повторы.** Два одинаковых запроса одновременно не создают два заказа:
   второй упирается в уникальный индекс `(customer_id, idempotency_key)` и получает
   тот же заказ.
@@ -211,7 +214,7 @@ cash ─────────────────────▶ pending_
 | 422 | `invalid_modifiers` | `{ items: [{ index, itemId, reason, groupId? }] }` (`reason`: `missing_required`, `below_min`, `above_max`, `unknown_group`, `unknown_option`, `duplicate_group`, `duplicate_option`) | строки помечаются, «Убрать» |
 | 409 | `item_unavailable` | `{ items: [{ index, itemId, reason }] }` (`reason`: `not_available`, `stop_list`: в стоп-листе кассы у филиала) | то же |
 | 409 | `price_changed` | `{ items: [{ index, unitPrice }], subtotal, deliveryFee, total }` | цены в корзине обновляются, просим подтвердить |
-| 409 | `delivery_fee_changed` | `{ deliveryFee, freeFrom, minOrder, total }` | новая цена доставки в корзине, просим подтвердить |
+| 409 | `delivery_fee_changed` | поля `GET /delivery/quote` (`branchId`, `zoneId`, `distanceM`, `fee`, `feeBeforeFree`, `isFree`, `freeFromSum`, `freeRemaining`, `minOrderSum`, `shortfall`) и `total` | новая цена доставки в корзине, просим подтвердить |
 | 422 | `min_order_not_reached` | `{ minAmount, shortBy }` | сообщение «не хватает …» |
 | 422 | `out_of_delivery_zone` | — | открывается список адресов |
 | 422 | `delivery_not_configured` | — | доставка недоступна, предлагается самовывоз |

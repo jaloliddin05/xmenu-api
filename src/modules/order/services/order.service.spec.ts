@@ -1,3 +1,5 @@
+import { deliveryFee } from 'src/modules/delivery/domain/delivery-fee';
+import type { DeliveryChoiceResult } from 'src/modules/delivery/services/delivery-quote.service';
 import { AppException } from 'src/infra/errors/app-exception';
 import { hashOrderRequest } from '../domain/order-money';
 import * as orderPricing from '../domain/order-pricing';
@@ -236,19 +238,12 @@ describe('OrderService.create: delivery price, payment and change', () => {
     courierMode: string;
     deliveryPayment: { cash: boolean; online: boolean };
   };
-  let choice: {
-    branch: { id: string; title: string; address: string };
-    price: {
-      deliveryFee: number;
-      freeFrom: number | null;
-      minOrder: number;
-    };
-  };
+  let choice: DeliveryChoiceResult;
   let created: Record<string, any> | undefined;
   const choose = jest.fn(async () => choice);
   const listActiveWithState = jest.fn(async () => [
     {
-      branch: { id: 'b1', accepts_pickup: true, accepts_delivery: true },
+      branch: { id: 'b1', accepts_pickup: true },
       scheduled: true,
       state: { isOpen: true, opensAt: null, opensDate: null },
       opensAt: null,
@@ -320,8 +315,10 @@ describe('OrderService.create: delivery price, payment and change', () => {
     { choose } as any,
   );
 
+  // The guest saw the current fee in the cart (GET /delivery/quote)
   const order = (over: Record<string, unknown> = {}) => ({
     ...dto('delivery'),
+    expectedDeliveryFee: 12000,
     ...over,
   });
   const run = (body: any) =>
@@ -357,13 +354,40 @@ describe('OrderService.create: delivery price, payment and change', () => {
       courierMode: 'own',
       deliveryPayment: { cash: true, online: true },
     };
+    // Mode zone, 12 000 in the zone, free from 150 000, minimum 50 000; the address 2 km away (x 1.3)
+    const zone = {
+      id: 'z1',
+      name: 'Центр',
+      polygon: null,
+      position: 0,
+      price: 12000,
+      minOrderSum: 50000,
+      freeFromSum: 150000,
+      isActive: true,
+    };
+    const settings0 = {
+      pricingMode: 'zone' as const,
+      fixedPrice: 0,
+      basePrice: 0,
+      includedKm: 3,
+      perKmPrice: 0,
+      roundingStep: 1000,
+      distanceCoeffPermille: 1300,
+    };
     choice = {
       branch: { id: 'near', title: 'Near', address: 'Street 1' },
-      price: { deliveryFee: 12000, freeFrom: 150000, minOrder: 50000 },
+      zone,
+      pricingMode: 'zone',
+      price: deliveryFee({
+        settings: settings0,
+        zone,
+        rawM: 2000,
+        itemsSum: SUBTOTAL,
+      }),
     };
   });
 
-  it('delivery: the branch and fee chosen for the address are fixed in the order', async () => {
+  it('delivery: the branch, zone and fee chosen for the address are fixed in the order (snapshot)', async () => {
     expect(await run(order())).toBeNull();
     expect(choose).toHaveBeenCalledWith(TENANT, [41.3, 69.25], SUBTOTAL);
     expect(created).toMatchObject({
@@ -372,8 +396,31 @@ describe('OrderService.create: delivery price, payment and change', () => {
       subtotal: SUBTOTAL,
       total: SUBTOTAL + 12000,
       cash_change_from: null,
+      delivery_zone_id: 'z1',
+      zone_name: 'Центр',
+      pricing_mode: 'zone',
+      distance_m: 2600,
+      delivery_fee_before_free: 12000,
+      free_applied: false,
     });
     expect(listActiveWithState).not.toHaveBeenCalled();
+  });
+
+  it('free delivery: the fee is 0, the snapshot keeps the price before free', async () => {
+    choice.price = { ...choice.price, fee: 0, isFree: true };
+    expect(await run(order({ expectedDeliveryFee: 0 }))).toBeNull();
+    expect(created).toMatchObject({
+      delivery_fee: 0,
+      delivery_fee_before_free: 12000,
+      free_applied: true,
+      total: SUBTOTAL,
+    });
+  });
+
+  it('pickup has no delivery snapshot', async () => {
+    expect(await run({ ...dto('pickup') })).toBeNull();
+    expect(created).not.toHaveProperty('delivery_zone_id');
+    expect(created).not.toHaveProperty('pricing_mode');
   });
 
   describe('per-guest limits (S-19)', () => {
@@ -524,12 +571,26 @@ describe('OrderService.create: delivery price, payment and change', () => {
     const r = await run(order({ expectedDeliveryFee: 10000 }));
     expect(r?.status).toBe(409);
     expect(r?.code).toBe('delivery_fee_changed');
+    // The new quote (GET /delivery/quote fields) and the total with it
     expect(r?.body.details).toEqual({
-      deliveryFee: 12000,
-      freeFrom: 150000,
-      minOrder: 50000,
+      branchId: 'near',
+      zoneId: 'z1',
+      distanceM: 2600,
+      fee: 12000,
+      feeBeforeFree: 12000,
+      isFree: false,
+      freeFromSum: 150000,
+      freeRemaining: 90000,
+      minOrderSum: 50000,
+      shortfall: 0,
       total: SUBTOTAL + 12000,
     });
+    expect(created).toBeUndefined();
+  });
+
+  it('no expectedDeliveryFee (the DTO requires it for delivery): delivery_fee_changed, nothing written', async () => {
+    const r = await run(order({ expectedDeliveryFee: undefined }));
+    expect(r?.code).toBe('delivery_fee_changed');
     expect(created).toBeUndefined();
   });
 
@@ -592,8 +653,8 @@ describe('OrderService.create: delivery price, payment and change', () => {
     });
   });
 
-  it('below the minimum of the applied rule: min_order_not_reached with shortBy', async () => {
-    choice.price.minOrder = 80000;
+  it('below the minimum of the zone: min_order_not_reached with shortBy', async () => {
+    choice.zone.minOrderSum = 80000;
     const r = await run(order());
     expect(r?.code).toBe('min_order_not_reached');
     expect(r?.body.details).toEqual({ minAmount: 80000, shortBy: 20000 });

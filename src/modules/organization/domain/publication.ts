@@ -26,7 +26,8 @@ export interface BranchFacts {
   /** Coordinates set: (0, 0) is what an empty map pin gives, not a real venue. */
   hasCoordinates: boolean;
   acceptsPickup: boolean;
-  acceptsDelivery: boolean;
+  /** Delivery from the branch is on (branch.delivery_enabled; it always has an active zone then). */
+  deliveryEnabled: boolean;
 }
 
 /** What the checklist looks at; read fresh from the database (publication.service.ts). */
@@ -40,11 +41,13 @@ export interface PublicationFacts {
   hasActiveProduct: boolean;
   /** Active branches only. */
   branches: BranchFacts[];
-  /**
-   * The venue delivery area is set: at least one part and the default price (docs/DELIVERY.md, "Общая зона
-   * доставки заведения"). Branch zones are not required.
-   */
+  /** The venue delivery area is set: at least one part (docs/DELIVERY.md, section 2). */
   hasDeliveryArea: boolean;
+  /**
+   * Active zones without a price while the venue mode prices by zone (zone, zone_distance); 0 in the other
+   * modes (docs/DELIVERY.md, section 12, item 8).
+   */
+  unpricedZones: number;
   /** The venue's bot is connected and enabled (organization_telegram_bot.is_enabled). */
   botConnected: boolean;
   /** The guest has at least one payment method at delivery (deliveryPaymentMethods is not empty). */
@@ -94,7 +97,7 @@ const check = (id: ChecklistId, ok: boolean, hint: string) =>
 
 /** A branch that can take orders: hours, a map point and at least one fulfillment mode, all on one branch. */
 const isReadyBranch = (b: BranchFacts) =>
-  b.hasHours && b.hasCoordinates && (b.acceptsPickup || b.acceptsDelivery);
+  b.hasHours && b.hasCoordinates && (b.acceptsPickup || b.deliveryEnabled);
 
 function branchItem(branches: BranchFacts[]): ChecklistItem {
   if (branches.some(isReadyBranch)) return done('branch');
@@ -107,7 +110,7 @@ function branchItem(branches: BranchFacts[]): ChecklistItem {
   if (!branches.some((b) => b.hasHours))
     missing.push('часы работы (или «круглосуточно»)');
   if (!branches.some((b) => b.hasCoordinates)) missing.push('точку на карте');
-  if (!branches.some((b) => b.acceptsPickup || b.acceptsDelivery))
+  if (!branches.some((b) => b.acceptsPickup || b.deliveryEnabled))
     missing.push('самовывоз или доставку');
   const hint = missing.length
     ? `Укажите у филиала ${missing.join(', ')}`
@@ -116,11 +119,30 @@ function branchItem(branches: BranchFacts[]): ChecklistItem {
 }
 
 /**
+ * Delivery pricing (docs/DELIVERY.md, section 12, item 8): the venue delivery area is set and, in the modes that
+ * price by zone, every active zone has a price. A delivering branch always has an active zone (delivery_enabled
+ * needs one), so the zones themselves are not checked here.
+ */
+function deliveryPricingItem(f: PublicationFacts): ChecklistItem {
+  if (!f.hasDeliveryArea)
+    return todo(
+      'delivery_pricing',
+      'Задайте границу доставки заведения или отключите доставку в филиалах',
+    );
+  if (f.unpricedZones > 0)
+    return todo(
+      'delivery_pricing',
+      'Укажите цену у каждой активной зоны доставки или выберите режим цены без цены зоны',
+    );
+  return done('delivery_pricing');
+}
+
+/**
  * Every item, in CHECKLIST_IDS order. Logo, colors, contacts and payment keys never block publication by
  * themselves: keys matter only when online is the venue's sole payment method at delivery.
  */
 export function evaluateChecklist(f: PublicationFacts): ChecklistItem[] {
-  const deliversSomewhere = f.branches.some((b) => b.acceptsDelivery);
+  const deliversSomewhere = f.branches.some((b) => b.deliveryEnabled);
   return [
     check('delivery_channel', f.deliveryEnabled, 'Включите канал доставки'),
     check('venue_name', f.name.trim().length > 0, 'Укажите название заведения'),
@@ -137,11 +159,7 @@ export function evaluateChecklist(f: PublicationFacts): ChecklistItem[] {
     ),
     branchItem(f.branches),
     deliversSomewhere
-      ? check(
-          'delivery_pricing',
-          f.hasDeliveryArea,
-          'Задайте зону доставки заведения и цену доставки по умолчанию или отключите доставку в филиалах',
-        )
+      ? deliveryPricingItem(f)
       : notRequired('delivery_pricing'),
     // A venue setting, not the platform's: blocks like delivery pricing (W13F-04)
     deliversSomewhere
