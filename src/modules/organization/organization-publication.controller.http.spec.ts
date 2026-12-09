@@ -476,13 +476,13 @@ describe('Organization channels and publication (owner)', () => {
       },
     );
 
-    it('pickup-only branches need no delivery pricing', async () => {
+    it('the channel on and no delivering branch: delivery pricing waits for one', async () => {
       venues[ORG_A] = ready(ORG_A);
       venues[ORG_A].branches[0].delivery_enabled = false;
       venues[ORG_A].areaParts = 0;
       const res = await get().expect(200);
-      expect(status(res.body).delivery_pricing).toBe('not_required');
-      expect(res.body.ready).toBe(true);
+      expect(status(res.body).delivery_pricing).toBe('todo');
+      expect(res.body.ready).toBe(false);
     });
 
     it('only online at delivery counts with an enabled provider', async () => {
@@ -497,13 +497,13 @@ describe('Organization channels and publication (owner)', () => {
       expect(res.body.ready).toBe(true);
     });
 
-    it('pickup-only branches need no payment method at delivery', async () => {
+    it('branches without delivery need no payment method at delivery', async () => {
       venues[ORG_A] = ready(ORG_A);
       venues[ORG_A].branches[0].delivery_enabled = false;
       venues[ORG_A].payment.courier_mode = 'external';
       const res = await get().expect(200);
       expect(status(res.body).delivery_payment).toBe('not_required');
-      expect(res.body.ready).toBe(true);
+      expect(status(res.body).delivery_pricing).toBe('todo');
     });
 
     it('a connected bot satisfies the Mini App', async () => {

@@ -138,6 +138,17 @@ function deliveryPricingItem(f: PublicationFacts): ChecklistItem {
 }
 
 /**
+ * The delivery channel is on but no active branch delivers (a new branch starts without delivery): the guests of
+ * the site would meet `delivery_not_configured`, so publishing waits for a delivering branch. A venue that only takes
+ * pickup does not publish the ordering site (the QR menu works without publication).
+ */
+const noDeliveringBranch = () =>
+  todo(
+    'delivery_pricing',
+    'Включите доставку хотя бы в одном филиале: добавьте зону доставки и включите «Доставка с этого филиала»',
+  );
+
+/**
  * Every item, in CHECKLIST_IDS order. Logo, colors, contacts and payment keys never block publication by
  * themselves: keys matter only when online is the venue's sole payment method at delivery.
  */
@@ -160,7 +171,9 @@ export function evaluateChecklist(f: PublicationFacts): ChecklistItem[] {
     branchItem(f.branches),
     deliversSomewhere
       ? deliveryPricingItem(f)
-      : notRequired('delivery_pricing'),
+      : f.deliveryEnabled
+        ? noDeliveringBranch()
+        : notRequired('delivery_pricing'),
     // A venue setting, not the platform's: blocks like delivery pricing (W13F-04)
     deliversSomewhere
       ? check(

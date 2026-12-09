@@ -62,7 +62,7 @@ export class ChecklistItemDto implements ChecklistItem {
     enum: CHECKLIST_STATUSES,
     example: 'todo',
     description:
-      'todo blocks publication; not_required: the item does not apply (no delivering branch, website mode)',
+      'todo blocks publication; not_required: the item does not apply (delivery channel off, website mode)',
   })
   status: ChecklistStatus;
 

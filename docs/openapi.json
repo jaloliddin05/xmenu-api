@@ -11277,7 +11277,7 @@
               "not_required"
             ],
             "example": "todo",
-            "description": "todo blocks publication; not_required: the item does not apply (no delivering branch, website mode)"
+            "description": "todo blocks publication; not_required: the item does not apply (delivery channel off, website mode)"
           },
           "hint": {
             "type": "string",

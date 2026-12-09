@@ -85,22 +85,39 @@ describe('evaluateChecklist', () => {
     ).toEqual({ id: 'telegram_bot', status: 'not_required', hint: null });
   });
 
-  it('delivery pricing is not required when no branch delivers', () => {
+  it('delivery pricing is todo when the channel is on and no branch delivers', () => {
     const facts = {
+      hasDeliveryArea: true,
+      branches: [{ ...BRANCH, deliveryEnabled: false }],
+    };
+    const pricing = item(facts, 'delivery_pricing');
+    expect(pricing.status).toBe('todo');
+    expect(pricing.hint).toMatch(/Включите доставку хотя бы в одном филиале/);
+    expect(isReady(evaluateChecklist({ ...READY, ...facts }))).toBe(false);
+  });
+
+  it('delivery pricing is not required while the channel is off and no branch delivers', () => {
+    const facts = {
+      deliveryEnabled: false,
       hasDeliveryArea: false,
       branches: [{ ...BRANCH, deliveryEnabled: false }],
     };
     expect(item(facts, 'delivery_pricing').status).toBe('not_required');
-    expect(isReady(evaluateChecklist({ ...READY, ...facts }))).toBe(true);
+  });
+
+  it('no venue without a branch at all is told to enable delivery in a branch, the branch item leads', () => {
+    const facts = { branches: [] };
+    expect(item(facts, 'branch').status).toBe('todo');
+    expect(item(facts, 'delivery_pricing').status).toBe('todo');
   });
 
   it('a payment method at delivery is not required when no branch delivers (W13F-04)', () => {
     const facts = {
+      deliveryEnabled: false,
       hasDeliveryPaymentMethod: false,
       branches: [{ ...BRANCH, deliveryEnabled: false }],
     };
     expect(item(facts, 'delivery_payment').status).toBe('not_required');
-    expect(isReady(evaluateChecklist({ ...READY, ...facts }))).toBe(true);
   });
 
   it('delivery pricing is required as soon as one branch delivers', () => {
