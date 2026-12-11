@@ -51,6 +51,7 @@ import { StepUpTokenService } from './step-up/step-up-token.service';
 import { StaffStepUpService } from './step-up/staff-step-up.service';
 import { OwnerSecurityNotifier } from './step-up/owner-security-notifier.service';
 import { PushModule } from '../push/push.module';
+import { accessTtlSeconds } from './services/staff-session.service';
 
 @Module({
   imports: [
@@ -71,7 +72,7 @@ import { PushModule } from '../push/push.module';
         return {
           secret: jwtConfig.accessTokenSecret,
           signOptions: {
-            expiresIn: jwtConfig.accessTokenExpiration,
+            expiresIn: accessTtlSeconds(jwtConfig.accessTokenExpiration),
             ...STAFF_TOKEN,
           },
         };
