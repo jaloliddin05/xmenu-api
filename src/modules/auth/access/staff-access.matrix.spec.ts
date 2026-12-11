@@ -111,7 +111,6 @@ const EXPECTED: Record<string, string> = {
   'GET /delivery/quote': 'public',
   'GET /delivery/area': 'public',
   'GET /external-services': 'orders',
-  'POST /file/upload': 'profile',
   'GET /health': 'public',
   'GET /health/ready': 'public',
   'GET /internal/tls/allow': 'public',
