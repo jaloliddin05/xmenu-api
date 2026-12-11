@@ -1,14 +1,19 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
-  IsNumber,
-  Min,
   IsOptional,
   IsString,
+  Max,
+  MaxLength,
+  Min,
   ValidateNested,
 } from 'class-validator';
+import { MAX_PRICE, MAX_TITLE_LENGTH, MAX_TRANSLATIONS } from './menu-limits';
+import { LANGS } from 'src/infra/http/request-helpers';
 import { Type } from 'class-transformer';
 
 //
@@ -16,11 +21,12 @@ import { Type } from 'class-transformer';
 //
 export class CreateAdditionalProductTranslationDto {
   @ApiProperty({ example: 'en' })
-  @IsString()
+  @IsIn(LANGS)
   readonly lang: string;
 
   @ApiProperty({ example: 'Ketchup' })
   @IsString()
+  @MaxLength(MAX_TITLE_LENGTH)
   readonly title: string;
 }
 
@@ -33,11 +39,14 @@ export class CreateAdditionalProductDto {
   readonly additional_product_group_id: string;
 
   @ApiProperty({ example: 5000 })
-  @IsNumber()
+  @IsInt()
+  @Min(0)
+  @Max(MAX_PRICE)
   readonly price: number;
 
   @ApiProperty({ type: [CreateAdditionalProductTranslationDto] })
   @IsArray()
+  @ArrayMaxSize(MAX_TRANSLATIONS)
   @ValidateNested({ each: true })
   @Type(() => CreateAdditionalProductTranslationDto)
   readonly translations: CreateAdditionalProductTranslationDto[];
@@ -48,11 +57,12 @@ export class CreateAdditionalProductDto {
 //
 export class CreateAdditionalProductGroupTranslationDto {
   @ApiProperty({ example: 'en' })
-  @IsString()
+  @IsIn(LANGS)
   readonly lang: string;
 
   @ApiProperty({ example: 'Sauce type' })
   @IsString()
+  @MaxLength(MAX_TITLE_LENGTH)
   readonly title: string;
 }
 
@@ -102,6 +112,7 @@ export class CreateAdditionalProductGroupDto {
 
   @ApiProperty({ type: [CreateAdditionalProductGroupTranslationDto] })
   @IsArray()
+  @ArrayMaxSize(MAX_TRANSLATIONS)
   @ValidateNested({ each: true })
   @Type(() => CreateAdditionalProductGroupTranslationDto)
   readonly translations: CreateAdditionalProductGroupTranslationDto[];
