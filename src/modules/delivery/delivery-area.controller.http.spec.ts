@@ -9,12 +9,14 @@ import { TenantService } from '../tenant/tenant.service';
 import { BranchDeliveryPricingController } from './controllers/branch-delivery-pricing.controller';
 import { DeliveryAreaPublicController } from './controllers/delivery-area-public.controller';
 import { DeliveryAreaController } from './controllers/delivery-area.controller';
-import { DeliveryQuoteController } from './controllers/delivery-quote.controller';
 import { DeliveryRegionsController } from './controllers/delivery-regions.controller';
 import { RegionCatalog } from './regions/region-catalog';
 import { DeliveryAreaService } from './services/delivery-area.service';
 import { DeliveryPricingService } from './services/delivery-pricing.service';
+import { DeliveryChangeNotifier } from './services/delivery-change.notifier';
 import { DeliveryQuoteService } from './services/delivery-quote.service';
+import { DeliverySettingsService } from './services/delivery-settings.service';
+import { DeliveryZoneService } from './services/delivery-zone.service';
 
 const ORG_A = '3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e';
 const ORG_B = '0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d';
@@ -50,13 +52,16 @@ interface FakeBranch {
   address: string;
   latitude: number;
   longitude: number;
-  accepts_delivery: boolean;
+  delivery_enabled: boolean;
   isOpen: boolean;
   zones: Record<string, any>[];
 }
 
-describe('Venue delivery area: owner, region catalog, guest map and quote', () => {
+// The delivery v2 quote over the area: delivery-v2.controller.http.spec.ts
+describe('Venue delivery area: owner, region catalog, guest map, deprecated branch check', () => {
   let app: INestApplication;
+  const revalidate = { addRevalidationJob: jest.fn(async () => undefined) };
+  const invalidate = jest.fn();
   let catalog: RegionCatalog;
   let areas: Record<string, Record<string, any>>;
   let parts: Record<string, any>[];
@@ -141,7 +146,6 @@ describe('Venue delivery area: owner, region catalog, guest map and quote', () =
           DeliveryAreaController,
           DeliveryAreaPublicController,
           DeliveryRegionsController,
-          DeliveryQuoteController,
         ],
         providers: [
           DeliveryAreaService,
@@ -149,14 +153,16 @@ describe('Venue delivery area: owner, region catalog, guest map and quote', () =
           DeliveryPricingService,
           DeliveryQuoteService,
           OrderSettingsService,
+          DeliveryChangeNotifier,
+          // The deprecated check does not read these
+          { provide: DeliverySettingsService, useValue: {} },
+          { provide: DeliveryZoneService, useValue: {} },
           { provide: PrismaService, useValue: prisma },
-          {
-            provide: RevalidateService,
-            useValue: { addRevalidationJob: jest.fn() },
-          },
+          { provide: RevalidateService, useValue: revalidate },
           {
             provide: TenantService,
             useValue: {
+              invalidate,
               resolve: async (id: string) => ({
                 id,
                 slug: 'demo',
@@ -196,6 +202,7 @@ describe('Venue delivery area: owner, region catalog, guest map and quote', () =
   });
 
   beforeEach(() => {
+    jest.clearAllMocks();
     areas = {};
     parts = [];
     const branch = (
@@ -209,7 +216,7 @@ describe('Venue delivery area: owner, region catalog, guest map and quote', () =
       address: 'Street',
       latitude: north(km),
       longitude: CENTRE.lng,
-      accepts_delivery: true,
+      delivery_enabled: true,
       isOpen: true,
       zones: [],
       ...over,
@@ -282,7 +289,31 @@ describe('Venue delivery area: owner, region catalog, guest map and quote', () =
       expect(res.body).toEqual({ parts: [], defaultRule: null });
     });
 
-    it('400 invalid_settings naming the field: unknown region, swapped lat/lng, crossing outline, no default price', async () => {
+    it('the default price (wave 19) is optional now and stored as zeros; the change reaches caches and guest pages', async () => {
+      const res = await owner('put', AREA)
+        .send({ parts: [{ source: 'custom', polygon: TRIANGLE }] })
+        .expect(200);
+      expect(res.body.parts).toHaveLength(1);
+      expect(res.body.defaultRule).toEqual({
+        basePrice: 0,
+        includedKm: 0,
+        pricePerKm: 0,
+        minOrder: 0,
+        freeFrom: null,
+      });
+      // DeliveryChangeNotifier: the tenant cache of every process, the QR menu and the delivery site
+      expect(invalidate).toHaveBeenCalledWith(ORG_A);
+      expect(revalidate.addRevalidationJob).toHaveBeenCalledWith({
+        tenantId: ORG_A,
+        route: 'organization',
+      });
+      expect(revalidate.addRevalidationJob).toHaveBeenCalledWith({
+        tenantId: ORG_A,
+        route: 'branches',
+      });
+    });
+
+    it('400 invalid_settings naming the field: unknown region, swapped lat/lng, crossing outline', async () => {
       const res = await owner('put', AREA)
         .send({
           parts: [
@@ -317,7 +348,6 @@ describe('Venue delivery area: owner, region catalog, guest map and quote', () =
           field: 'parts[2].polygon',
           code: 'self_intersection',
         }),
-        expect.objectContaining({ field: 'defaultRule', code: 'required' }),
       ]);
       expect(parts).toEqual([]);
     });
@@ -462,73 +492,7 @@ describe('Venue delivery area: owner, region catalog, guest map and quote', () =
     });
   });
 
-  describe('GET /delivery/quote with the area', () => {
-    const quote = (lat: number, lng = CENTRE.lng, subtotal = 50000) =>
-      request(app.getHttpServer())
-        .get('/delivery/quote')
-        .query({ lat, lng, subtotal })
-        .set('X-Tenant-Id', ORG_A);
-    const setArea = () =>
-      owner('put', AREA)
-        .send({
-          parts: [{ source: 'custom', polygon: square(8) }],
-          defaultRule: DEFAULT_RULE,
-        })
-        .expect(200);
-
-    it('outside the area: out_of_delivery_zone', async () => {
-      await setArea();
-      const res = await quote(north(12)).expect(200);
-      expect(res.body).toMatchObject({
-        available: false,
-        reason: 'out_of_delivery_zone',
-      });
-    });
-
-    it('a gap no branch rule covers: the nearest open branch at the default price', async () => {
-      await setArea();
-      // 5.5 km north: 4.5 km from NEAR, 1.5 km from FAR
-      const res = await quote(north(5.5)).expect(200);
-      expect(res.body).toMatchObject({
-        available: true,
-        canOrder: true,
-        rule: 'default',
-        branch: { id: FAR },
-        // Within the 2 included km: the base price
-        deliveryFee: 9000,
-        minOrder: 30000,
-      });
-    });
-
-    it('a branch zone inside the area prices the address', async () => {
-      branches[0].zones = [
-        {
-          position: 0,
-          polygon: square(1, north(-2)),
-          price: 4000,
-          min_order: 0,
-          free_from: null,
-        },
-      ];
-      await setArea();
-      const res = await quote(north(-2)).expect(200);
-      expect(res.body).toMatchObject({
-        rule: 'zone',
-        branch: { id: NEAR },
-        deliveryFee: 4000,
-      });
-    });
-
-    it('no area and no branch rules: delivery_not_configured, as before', async () => {
-      const res = await quote(north(6)).expect(200);
-      expect(res.body).toMatchObject({
-        available: false,
-        reason: 'delivery_not_configured',
-      });
-    });
-  });
-
-  describe('GET /branch/:id/delivery-pricing/check with the area', () => {
+  describe('deprecated GET /branch/:id/delivery-pricing/check with the area', () => {
     const check = (lat: number, id = NEAR) =>
       owner(
         'get',
@@ -594,7 +558,7 @@ describe('Venue delivery area: owner, region catalog, guest map and quote', () =
     });
 
     it('a branch that takes no delivery covers nothing: fulfillment_unavailable, even inside the area', async () => {
-      branches[0].accepts_delivery = false;
+      branches[0].delivery_enabled = false;
       await setArea();
       const res = await check(north(5.5)).expect(200);
       expect(res.body).toMatchObject({

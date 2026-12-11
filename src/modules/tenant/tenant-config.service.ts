@@ -7,8 +7,9 @@ import {
   deliveryPaymentMethods,
 } from 'src/modules/order/domain/delivery-payment';
 import { PaymentConfigService } from 'src/modules/payment/services/payment-config.service';
-import { DeliveryPricingService } from 'src/modules/delivery/services/delivery-pricing.service';
 import { DeliveryAreaService } from 'src/modules/delivery/services/delivery-area.service';
+import { parseRing } from 'src/modules/delivery/domain/delivery-zone-rules';
+import type { Ring } from 'src/modules/delivery/domain/geometry';
 import {
   resolveTheme,
   toSettingsView,
@@ -47,35 +48,35 @@ export function pickDescription(
 
 /**
  * Modes a customer can actually order with (order.service.ts): none while ordering is off or not
- * published (domain/publication.ts), delivery also needs a delivering branch and pricing: the venue delivery
- * area or a delivering branch with its own rules.
+ * published (domain/publication.ts), delivery also needs what the delivery choice needs
+ * (delivery/domain/delivery-choice.ts): the venue delivery area and a branch with delivery on and an active zone.
  */
 export function fulfillmentModes(
-  branches: { accepts_delivery: boolean; accepts_pickup: boolean }[],
+  branches: { delivery_enabled: boolean; accepts_pickup: boolean }[],
   deliveryPriced: boolean,
   ordering = true,
 ): FulfillmentMode[] {
   const modes: FulfillmentMode[] = [];
   if (!ordering) return modes;
-  if (deliveryPriced && branches.some((b) => b.accepts_delivery))
+  if (deliveryPriced && branches.some((b) => b.delivery_enabled))
     modes.push('delivery');
   if (branches.some((b) => b.accepts_pickup)) modes.push('pickup');
   return modes;
 }
 
 /**
- * Whether delivery can be ordered and, when not, the first reason in this order: no branch takes
- * delivery, ordering is off, not published, no delivering branch has pricing. Mirrors fulfillmentModes.
+ * Whether delivery can be ordered and, when not, the first reason in this order: no branch has delivery on,
+ * ordering is off, not published, no venue delivery area or no active zone. Mirrors fulfillmentModes.
  */
 export function deliveryStatus(
-  branches: { accepts_delivery: boolean }[],
+  branches: { delivery_enabled: boolean }[],
   deliveryPriced: boolean,
   problem: OrderingProblem | null,
 ): Pick<
   TenantFulfillmentDto,
   'deliveryOffered' | 'deliveryAvailable' | 'deliveryUnavailableReason'
 > {
-  const deliveryOffered = branches.some((b) => b.accepts_delivery);
+  const deliveryOffered = branches.some((b) => b.delivery_enabled);
   let reason: DeliveryUnavailableReason | null = null;
   if (!deliveryOffered) reason = 'not_offered';
   else if (problem === 'ordering_channel_disabled') reason = 'channel_disabled';
@@ -101,6 +102,31 @@ export function branchPoints(
   return points;
 }
 
+/**
+ * Delivery zones for the map and its center (docs/DELIVERY.md, section 2): the drawn zones of the branches that
+ * deliver, and the points the map fits. A "whole delivery area" zone (no polygon) is the venue area itself, so
+ * its outer rings take part in the center.
+ */
+export function deliveryMapZones(
+  branches: {
+    delivery_enabled: boolean;
+    zones: { polygon: unknown }[];
+  }[],
+  area: Ring[][] | null,
+): { zones: Ring[]; points: [number, number][] } {
+  const active = branches
+    .filter((b) => b.delivery_enabled)
+    .flatMap((b) => b.zones);
+  const zones = active.flatMap((z) => {
+    const ring = z.polygon === null ? null : parseRing(z.polygon);
+    return ring ? [ring] : [];
+  });
+  const wholeArea = active.some((z) => z.polygon === null);
+  const areaPoints =
+    wholeArea && area ? area.flatMap((rings) => rings[0] ?? []) : [];
+  return { zones, points: [...zones.flat(), ...areaPoints] };
+}
+
 /** Payment at delivery for the guest: kinds without provider names; cashOnDelivery is the cash one of them */
 const deliveryPayment = (
   methods: ReturnType<typeof deliveryPaymentMethods>,
@@ -120,47 +146,49 @@ export class TenantConfigService {
     private readonly prisma: PrismaService,
     private readonly orderSettings: OrderSettingsService,
     private readonly guestLogin: GuestLoginService,
-    private readonly deliveryPricing: DeliveryPricingService,
     private readonly deliveryArea: DeliveryAreaService,
     private readonly payments: PaymentConfigService,
   ) {}
 
   async get(tenant: Tenant, lang: Lang): Promise<TenantConfigDto> {
-    const [org, ordering, branches, priced, areaSet, providers] =
-      await Promise.all([
-        this.prisma.organization.findUnique({
-          where: { id: tenant.id },
-          select: {
-            id: true,
-            slug: true,
-            name: true,
-            type: true,
-            logo: { select: { url: true } },
-            banner: { select: { url: true } },
-            translations: { select: { lang: true, description: true } },
-            settings: true,
-            qr_enabled: true,
-            delivery_enabled: true,
-            delivery_mode: true,
-            published_at: true,
-            domains: PRIMARY_DOMAIN_SELECT,
-            telegram_bot: { select: { username: true } },
+    const [org, ordering, branches, area, providers] = await Promise.all([
+      this.prisma.organization.findUnique({
+        where: { id: tenant.id },
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          type: true,
+          logo: { select: { url: true } },
+          banner: { select: { url: true } },
+          translations: { select: { lang: true, description: true } },
+          settings: true,
+          qr_enabled: true,
+          delivery_enabled: true,
+          delivery_mode: true,
+          published_at: true,
+          domains: PRIMARY_DOMAIN_SELECT,
+          telegram_bot: { select: { username: true } },
+        },
+      }),
+      this.orderSettings.get(tenant.id),
+      this.prisma.branch.findMany({
+        where: { organization_id: tenant.id, is_active: true },
+        select: {
+          delivery_enabled: true,
+          accepts_pickup: true,
+          latitude: true,
+          longitude: true,
+          zones: {
+            where: { is_active: true },
+            select: { polygon: true },
+            orderBy: [{ position: 'asc' }, { id: 'asc' }],
           },
-        }),
-        this.orderSettings.get(tenant.id),
-        this.prisma.branch.findMany({
-          where: { organization_id: tenant.id, is_active: true },
-          select: {
-            accepts_delivery: true,
-            accepts_pickup: true,
-            latitude: true,
-            longitude: true,
-          },
-        }),
-        this.deliveryPricing.pricedDeliveryBranches(tenant.id),
-        this.deliveryArea.isSet(tenant.id),
-        this.payments.enabledProviders(tenant.id),
-      ]);
+        },
+      }),
+      this.deliveryArea.parts(tenant.id),
+      this.payments.enabledProviders(tenant.id),
+    ]);
     if (!org) throw new AppException('tenant_not_found');
     if (!org.settings) {
       this.logger.error(
@@ -181,15 +209,20 @@ export class TenantConfigService {
     const auth = await this.guestLogin.methods(tenant.id, published);
     // Same bot check as channels.auth: a bot that cannot serve guests offers no Mini App
     const miniApp = auth.telegram && modeNeedsBot(org.delivery_mode);
-    // The venue area prices every address in it (default rule); without one, branch rules alone
-    const deliveryPriced = areaSet || priced.length > 0;
-    const deliveryZones = priced.flatMap((b) =>
-      b.rules.zones.map((z) => z.polygon),
+    // A branch delivers with delivery on and an active zone; nothing is served outside the venue area
+    const delivering = branches.map((b) => ({
+      ...b,
+      delivery_enabled: b.delivery_enabled && b.zones.length > 0,
+    }));
+    const deliveryPriced = area !== null;
+    const { zones: deliveryZones, points: zonePoints } = deliveryMapZones(
+      delivering,
+      area,
     );
-    const modes = fulfillmentModes(branches, deliveryPriced, published);
+    const modes = fulfillmentModes(delivering, deliveryPriced, published);
     const view = resolveMapView(
       { center: s.mapCenter, zoom: s.mapZoom },
-      deliveryZones.length ? deliveryZones.flat() : null,
+      zonePoints.length ? zonePoints : null,
       branchPoints(branches),
     );
     return {
@@ -228,7 +261,7 @@ export class TenantConfigService {
       fulfillment: {
         modes,
         defaultMode: modes[0] ?? null,
-        ...deliveryStatus(branches, deliveryPriced, problem),
+        ...deliveryStatus(delivering, deliveryPriced, problem),
         courierMode: ordering.courierMode,
         ...deliveryPayment(deliveryPaymentMethods(ordering, providers)),
       },

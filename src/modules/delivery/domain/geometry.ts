@@ -24,12 +24,32 @@ export function pointInRing(lat: number, lng: number, ring: Ring): boolean {
   return inside;
 }
 
-/** Even-odd over every ring of the part: inside an odd number of rings. */
+/** The point lies on an edge of the ring (vertices included). */
+export function onRingEdge(lat: number, lng: number, ring: Ring): boolean {
+  const p: LatLng = [lat, lng];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    if (orientation(a, b, p) === 0 && onSegment(a, b, p)) return true;
+  }
+  return false;
+}
+
+/**
+ * The one containment test for the venue area and the branch zones (docs/DELIVERY.md, section 4): a point on
+ * an edge of any ring is inside (the boundary is served), otherwise even-odd over every ring: inside an odd
+ * number of rings.
+ */
 export function pointInRings(lat: number, lng: number, rings: Ring[]): boolean {
+  if (rings.some((ring) => onRingEdge(lat, lng, ring))) return true;
   let inside = false;
   for (const ring of rings) if (pointInRing(lat, lng, ring)) inside = !inside;
   return inside;
 }
+
+/** The point is inside the venue delivery area: inside at least one part (a part is a list of rings). */
+export const inDeliveryArea = (parts: Ring[][], [lat, lng]: LatLng): boolean =>
+  parts.some((rings) => pointInRings(lat, lng, rings));
 
 /** Rounds to `digits` decimal places (6 is about 0.1 m, 5 about 1 m). */
 export function roundCoord(value: number, digits: number): number {
@@ -136,6 +156,31 @@ export function ringsIntersect(a: Ring, b: Ring): boolean {
   for (const s of sa)
     for (const t of sb)
       if (boxesOverlap(s, t) && segmentsIntersect(s.a, s.b, t.a, t.b))
+        return true;
+  return false;
+}
+
+/** The segments cross at one interior point of both (touching and running along each other do not count). */
+function segmentsCrossProperly(
+  p1: LatLng,
+  p2: LatLng,
+  q1: LatLng,
+  q2: LatLng,
+): boolean {
+  const o1 = orientation(p1, p2, q1);
+  const o2 = orientation(p1, p2, q2);
+  const o3 = orientation(q1, q2, p1);
+  const o4 = orientation(q1, q2, p2);
+  return o1 * o2 < 0 && o3 * o4 < 0;
+}
+
+/** An edge of `a` properly crosses an edge of `b`: `a` goes over the boundary of `b`, not only along it. */
+export function ringsCross(a: Ring, b: Ring): boolean {
+  const sa = segments(a);
+  const sb = segments(b);
+  for (const s of sa)
+    for (const t of sb)
+      if (boxesOverlap(s, t) && segmentsCrossProperly(s.a, s.b, t.a, t.b))
         return true;
   return false;
 }

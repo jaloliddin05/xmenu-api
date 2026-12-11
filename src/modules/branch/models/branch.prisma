@@ -19,7 +19,10 @@ model branch {
   sort_order      Int      @default(0)
   timezone        String   @default("Asia/Tashkent")
   accepts_pickup   Boolean @default(true)
+  // Wave 19, not read any more (dropped in 23E); delivery_enabled replaces it
   accepts_delivery Boolean @default(true)
+  // Delivery from this branch (docs/DELIVERY.md, section 2): needs at least one active zone
+  delivery_enabled Boolean @default(false)
 
   // Buyurtma xabarnomalari yuboriladigan Telegram guruh/chat (bot a'zo bo'lishi shart)
   telegram_chat_id String?
@@ -32,6 +35,7 @@ model branch {
   orders          customer_order[]
   delivery_zones    branch_delivery_zone[]
   delivery_distance branch_delivery_distance?
+  zones             delivery_zone[]
   pos_link          pos_branch_link?
   pos_stop_items    pos_stop_item[]
 

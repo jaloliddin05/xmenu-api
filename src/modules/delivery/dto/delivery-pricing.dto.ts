@@ -220,12 +220,6 @@ export class DeliveryPriceCheckDto {
   shortBy: number;
 }
 
-export class QuoteBranchDto {
-  @ApiProperty() id: string;
-  @ApiProperty() title: string;
-  @ApiProperty() address: string;
-}
-
 export const QUOTE_REASONS = [
   'ordering_channel_disabled',
   'ordering_not_published',
@@ -238,53 +232,79 @@ export const QUOTE_REASONS = [
 ] as const;
 export type QuoteReason = (typeof QUOTE_REASONS)[number];
 
-/** GET /delivery/quote: the delivery price for the cart, the same rules and choice as POST /orders. */
+/**
+ * GET /delivery/quote (docs/DELIVERY.md, section 6): the delivery price for the cart, by the same choice and
+ * formula as POST /orders. Informational: the order recounts it and answers 409 delivery_fee_changed when it
+ * differs from expectedDeliveryFee.
+ */
 export class DeliveryQuoteDto {
   @ApiProperty({
-    description: 'A branch delivers to the address now (the minimum aside)',
+    description:
+      'The order can be placed with this address and items sum (reason is null)',
   })
   available: boolean;
-  @ApiProperty({
-    description: 'available and the subtotal reaches the minimum',
-  })
-  canOrder: boolean;
   @ApiProperty({
     enum: QUOTE_REASONS,
     nullable: true,
     description:
-      'Error code (docs/ERRORS.md) explaining why the order cannot be placed; null when canOrder',
+      'Error code (docs/ERRORS.md) explaining why not; with min_order_not_reached the price fields are filled',
   })
   reason: QuoteReason | null;
+  @ApiProperty({ type: String, nullable: true, format: 'uuid' })
+  branchId: string | null;
+  @ApiProperty({ type: String, nullable: true, format: 'uuid' })
+  zoneId: string | null;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 5200,
+    description: 'Straight line x the venue coefficient, metres',
+  })
+  distanceM: number | null;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 13000,
+    description: 'Price to pay, 0 when free; send it as expectedDeliveryFee',
+  })
+  fee: number | null;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 13000,
+    description: 'Price before the free threshold',
+  })
+  feeBeforeFree: number | null;
+  @ApiProperty({
+    type: Boolean,
+    nullable: true,
+    description: 'Shown as "Бесплатно", not "0 сум"',
+  })
+  isFree: boolean | null;
+  @ApiProperty({ type: Number, nullable: true, example: 150000 })
+  freeFromSum: number | null;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 50000,
+    description:
+      'How much more to order for free delivery; null when the zone is never free',
+  })
+  freeRemaining: number | null;
+  @ApiProperty({ type: Number, nullable: true, example: 50000 })
+  minOrderSum: number | null;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 0,
+    description: 'How much the items sum misses to minOrderSum',
+  })
+  shortfall: number | null;
   @ApiProperty({
     type: String,
     nullable: true,
     description:
       'With branch_closed: the earliest opening, ISO 8601 with date and offset (null: none in 7 days)',
   })
-  opensAt: string | null;
-  @ApiProperty({ type: QuoteBranchDto, nullable: true })
-  branch: QuoteBranchDto | null;
-  @ApiProperty({
-    enum: QUOTE_RULES,
-    nullable: true,
-    description:
-      'zone or distance: the branch rule; default: the venue default price (an address in the venue area no branch rule covers)',
-  })
-  rule: (typeof QUOTE_RULES)[number] | null;
-  @ApiProperty({ type: Number, nullable: true, example: 3.21 })
-  distanceKm: number | null;
-  @ApiProperty({
-    type: Number,
-    nullable: true,
-    example: 12000,
-    description:
-      'Rounded up to the venue step, 0 when free; send it as expectedDeliveryFee',
-  })
-  deliveryFee: number | null;
-  @ApiProperty({ type: Number, nullable: true, example: 150000 })
-  freeFrom: number | null;
-  @ApiProperty({ type: Number, nullable: true, example: 50000 })
-  minOrder: number | null;
-  @ApiProperty({ example: 0, description: 'How much the subtotal misses' })
-  shortBy: number;
+  nextOpenAt: string | null;
 }

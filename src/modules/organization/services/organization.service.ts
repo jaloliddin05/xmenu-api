@@ -13,6 +13,7 @@ import { TelegramBotProfileService } from 'src/modules/telegram/telegram-bot-pro
 import { randomSlug, SLUG_MAX, slugify } from '../domain/slug';
 import {
   PLATFORM_CHANNELS,
+  PLATFORM_DELIVERY_SETTINGS,
   PLATFORM_ORDER_SETTINGS,
   PLATFORM_SETTINGS,
 } from '../domain/platform-defaults';
@@ -92,6 +93,9 @@ export class OrganizationService {
           order_settings: {
             upsert: { create: { ...PLATFORM_ORDER_SETTINGS }, update: {} },
           },
+          delivery_settings: {
+            upsert: { create: { ...PLATFORM_DELIVERY_SETTINGS }, update: {} },
+          },
         },
       });
       return updatedOrg;
@@ -118,6 +122,7 @@ export class OrganizationService {
         // Settings rows always exist; readers never substitute missing values (platform-defaults.ts)
         settings: { create: { ...PLATFORM_SETTINGS } },
         order_settings: { create: { ...PLATFORM_ORDER_SETTINGS } },
+        delivery_settings: { create: { ...PLATFORM_DELIVERY_SETTINGS } },
         translations: {
           create: [
             {

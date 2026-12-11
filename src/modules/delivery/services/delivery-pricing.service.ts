@@ -5,7 +5,6 @@ import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import {
   DeliveryRules,
   deliveryRulesProblems,
-  hasRules,
 } from 'src/modules/branch/domain/delivery-pricing';
 import { RevalidateService } from 'src/modules/revalidate-queue/revalidate.service';
 import {
@@ -19,7 +18,10 @@ const RULES_INCLUDE = {
   delivery_distance: true,
 } as const;
 
-/** Pricing rules of one branch for the owner (GET/PUT /branch/:id/delivery-pricing) and for the other services. */
+/**
+ * Deprecated (wave 19, removed in 23E): pricing rules of one branch for the owner (GET/PUT
+ * /branch/:id/delivery-pricing) and the deprecated address check. Quotes and orders price by delivery v2.
+ */
 @Injectable()
 export class DeliveryPricingService {
   constructor(
@@ -42,7 +44,7 @@ export class DeliveryPricingService {
         id: true,
         latitude: true,
         longitude: true,
-        accepts_delivery: true,
+        delivery_enabled: true,
         ...RULES_INCLUDE,
       },
     });
@@ -52,7 +54,7 @@ export class DeliveryPricingService {
       id: b.id,
       latitude: b.latitude,
       longitude: b.longitude,
-      accepts_delivery: b.accepts_delivery,
+      accepts_delivery: b.delivery_enabled,
       rules: toDeliveryRules(b.delivery_zones, b.delivery_distance),
     };
   }
@@ -108,40 +110,6 @@ export class DeliveryPricingService {
       route: 'branches',
     });
     return this.get(organizationId, branchId);
-  }
-
-  /** Rules of every active branch of the venue, by branch id (a branch without rows gets NO_RULES). */
-  async rulesByBranch(
-    organizationId: string,
-  ): Promise<Map<string, DeliveryRules>> {
-    const rows = await this.prisma.branch.findMany({
-      where: { organization_id: organizationId, is_active: true },
-      select: { id: true, ...RULES_INCLUDE },
-    });
-    return new Map(
-      rows.map((b) => [
-        b.id,
-        toDeliveryRules(b.delivery_zones, b.delivery_distance),
-      ]),
-    );
-  }
-
-  /** Active branches that take delivery and have at least one rule (tenant config, publication checklist). */
-  async pricedDeliveryBranches(organizationId: string) {
-    const rows = await this.prisma.branch.findMany({
-      where: {
-        organization_id: organizationId,
-        is_active: true,
-        accepts_delivery: true,
-      },
-      select: { id: true, ...RULES_INCLUDE },
-    });
-    return rows
-      .map((b) => ({
-        id: b.id,
-        rules: toDeliveryRules(b.delivery_zones, b.delivery_distance),
-      }))
-      .filter((b) => hasRules(b.rules));
   }
 }
 

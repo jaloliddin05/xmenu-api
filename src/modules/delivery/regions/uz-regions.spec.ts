@@ -167,11 +167,13 @@ describe('region catalog (uz-regions.json)', () => {
         });
     });
 
-    it('no gap along the border: every point ~200 m apart is in exactly one of them', () => {
+    // A point exactly on the shared catalog border is in both: the boundary counts as inside (docs/DELIVERY.md,
+    // section 4); 20 m off it, exactly one (the test above)
+    it('no gap along the border: every point ~200 m apart is in at least one of them', () => {
       const points = cityBorder.flatMap((ring) => alongRing(ring, 200));
       expect(points.length).toBeGreaterThan(100);
       for (const { p } of points)
-        expect([p, cityOrRegion(p)]).toEqual([p, [expect.any(String)]]);
+        expect([p, cityOrRegion(p).length > 0]).toEqual([p, true]);
     });
   });
 

@@ -15,7 +15,7 @@ const BRANCH: BranchFacts = {
   hasHours: true,
   hasCoordinates: true,
   acceptsPickup: true,
-  acceptsDelivery: true,
+  deliveryEnabled: true,
 };
 
 const READY: PublicationFacts = {
@@ -27,6 +27,7 @@ const READY: PublicationFacts = {
   hasActiveProduct: true,
   branches: [BRANCH],
   hasDeliveryArea: true,
+  unpricedZones: 0,
   botConnected: false,
   hasDeliveryPaymentMethod: true,
 };
@@ -58,6 +59,7 @@ describe('evaluateChecklist', () => {
     ['menu_product', { hasActiveProduct: false }],
     ['branch', { branches: [] }],
     ['delivery_pricing', { hasDeliveryArea: false }],
+    ['delivery_pricing', { unpricedZones: 2 }],
     ['telegram_bot', { deliveryMode: 'miniapp', botConnected: false }],
     ['telegram_bot', { deliveryMode: 'both', botConnected: false }],
     ['delivery_payment', { hasDeliveryPaymentMethod: false }],
@@ -83,39 +85,58 @@ describe('evaluateChecklist', () => {
     ).toEqual({ id: 'telegram_bot', status: 'not_required', hint: null });
   });
 
-  it('delivery pricing is not required when no branch delivers', () => {
+  it('a pickup-only venue with the channel on publishes without delivery pricing (docs/DELIVERY.md, 12.8)', () => {
     const facts = {
       hasDeliveryArea: false,
-      branches: [{ ...BRANCH, acceptsDelivery: false }],
+      unpricedZones: 0,
+      branches: [{ ...BRANCH, acceptsPickup: true, deliveryEnabled: false }],
     };
     expect(item(facts, 'delivery_pricing').status).toBe('not_required');
     expect(isReady(evaluateChecklist({ ...READY, ...facts }))).toBe(true);
   });
 
+  it('delivery pricing is not required while the channel is off and no branch delivers', () => {
+    const facts = {
+      deliveryEnabled: false,
+      hasDeliveryArea: false,
+      branches: [{ ...BRANCH, deliveryEnabled: false }],
+    };
+    expect(item(facts, 'delivery_pricing').status).toBe('not_required');
+  });
+
+  it('a venue without a branch at all is told to add one; there is nothing to price yet', () => {
+    const facts = { branches: [] };
+    expect(item(facts, 'branch').status).toBe('todo');
+    expect(item(facts, 'delivery_pricing').status).toBe('not_required');
+  });
+
   it('a payment method at delivery is not required when no branch delivers (W13F-04)', () => {
     const facts = {
+      deliveryEnabled: false,
       hasDeliveryPaymentMethod: false,
-      branches: [{ ...BRANCH, acceptsDelivery: false }],
+      branches: [{ ...BRANCH, deliveryEnabled: false }],
     };
     expect(item(facts, 'delivery_payment').status).toBe('not_required');
-    expect(isReady(evaluateChecklist({ ...READY, ...facts }))).toBe(true);
   });
 
   it('delivery pricing is required as soon as one branch delivers', () => {
     const facts = {
       hasDeliveryArea: false,
-      branches: [{ ...BRANCH, acceptsDelivery: false }, { ...BRANCH }],
+      branches: [{ ...BRANCH, deliveryEnabled: false }, { ...BRANCH }],
     };
     expect(item(facts, 'delivery_pricing').status).toBe('todo');
   });
 
-  it('delivery pricing is the venue area with its default price; branch zones are not needed', () => {
-    // Branch facts carry no pricing any more: the area alone decides (docs/DELIVERY.md)
+  it('delivery pricing is the venue area and a price on every active zone in a zone-priced mode', () => {
+    // A delivering branch always has an active zone; the area and zone prices decide (docs/DELIVERY.md, 12.8)
     expect(item({ hasDeliveryArea: true }, 'delivery_pricing').status).toBe(
       'done',
     );
     expect(item({ hasDeliveryArea: false }, 'delivery_pricing').hint).toMatch(
-      /зону доставки заведения/,
+      /границу доставки заведения/,
+    );
+    expect(item({ unpricedZones: 1 }, 'delivery_pricing').hint).toMatch(
+      /цену у каждой активной зоны/,
     );
   });
 
@@ -141,14 +162,14 @@ describe('evaluateChecklist', () => {
 
     it('accepts neither pickup nor delivery: todo', () => {
       const r = status([
-        { ...BRANCH, acceptsPickup: false, acceptsDelivery: false },
+        { ...BRANCH, acceptsPickup: false, deliveryEnabled: false },
       ]);
       expect(r.status).toBe('todo');
       expect(r.hint).toMatch(/самовывоз или доставку/);
     });
 
     it('pickup only is enough', () => {
-      expect(status([{ ...BRANCH, acceptsDelivery: false }]).status).toBe(
+      expect(status([{ ...BRANCH, deliveryEnabled: false }]).status).toBe(
         'done',
       );
     });

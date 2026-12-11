@@ -4,6 +4,7 @@ import { lastValueFrom, of, throwError } from 'rxjs';
 import { AppModule } from 'src/app.module';
 import { collectRoutes } from 'src/modules/auth/access/route-rules';
 import { PUBLIC_KEY } from 'src/modules/auth/decorators/public.decorator';
+import { LIVE_READ_ONLY_KEY } from './live-read-only.decorator';
 import { LiveMutationInterceptor } from './live-mutation.interceptor';
 import { MUTATING_METHODS, resourceOf } from './live-resources';
 
@@ -46,6 +47,8 @@ describe('LiveMutationInterceptor', () => {
   const handler = () => undefined;
   const publicHandler = () => undefined;
   Reflect.defineMetadata(PUBLIC_KEY, true, publicHandler);
+  const readOnlyHandler = () => undefined;
+  Reflect.defineMetadata(LIVE_READ_ONLY_KEY, true, readOnlyHandler);
 
   const ctx = (
     method: string,
@@ -73,6 +76,19 @@ describe('LiveMutationInterceptor', () => {
   beforeEach(() => {
     bus.orgChanged.mockClear();
     revalidate.addRevalidationJob.mockClear();
+  });
+
+  it('a read-only POST (the delivery calculator): no event and no revalidation', async () => {
+    await lastValueFrom(
+      interceptor.intercept(
+        ctx('POST', '/organization/:id/delivery-settings/check', {
+          handler: readOnlyHandler,
+        }),
+        { handle: () => of('ok') },
+      ),
+    );
+    expect(bus.orgChanged).not.toHaveBeenCalled();
+    expect(revalidate.addRevalidationJob).not.toHaveBeenCalled();
   });
 
   it('after a successful staff change: org.changed with the resource and the tab', async () => {

@@ -10,7 +10,11 @@ import { PaymentConfigService } from 'src/modules/payment/services/payment-confi
 import { PaymentLinkService } from 'src/modules/payment/services/payment-link.service';
 import { CreateOrderDto } from '../dto/create-order.dto';
 import { choosePickupBranch } from '../domain/branch-choice';
-import { computeTotals, hashOrderRequest } from '../domain/order-money';
+import {
+  computeTotals,
+  hashOrderRequest,
+  itemsSum,
+} from '../domain/order-money';
 import { priceLines, PricingProduct } from '../domain/order-pricing';
 import {
   ACTIVE_STATUSES,
@@ -21,7 +25,11 @@ import {
 import type { Tenant } from 'src/modules/tenant/tenant.service';
 import { orderingProblem } from 'src/modules/organization/domain/publication';
 import { MiniAppAccessService } from 'src/modules/auth/services/mini-app-access.service';
-import { DeliveryQuoteService } from 'src/modules/delivery/services/delivery-quote.service';
+import {
+  DeliveryChoiceResult,
+  DeliveryQuoteService,
+  quoteOf,
+} from 'src/modules/delivery/services/delivery-quote.service';
 import { fieldError } from 'src/infra/validators/validation-errors';
 import { OrderSettingsService } from './order-settings.service';
 import {
@@ -163,12 +171,17 @@ export class OrderService {
       tenant.defaultLanguage,
     );
 
+    // Promo codes are not there yet: the discount is 0. One value feeds the delivery thresholds (step 4), the
+    // totals and the minimum (step 7), so they always see the same items sum (docs/DELIVERY.md, section 5)
+    const discount = 0;
+
     // 4. Filial, manzil va yetkazish narxi
     let branchId: string;
     let addressSnapshot: Prisma.InputJsonValue | undefined;
     let deliveryFee = 0;
     let minAmount = settings.minOrderPickup;
-    let rule: { freeFrom: number | null; minOrder: number } | undefined;
+    // Delivery: the branch, zone and price the server chose (docs/DELIVERY.md, section 6), fixed in the order
+    let choice: DeliveryChoiceResult | undefined;
     if (mode === 'delivery') {
       if (!dto.addressId)
         throw new AppException('validation_error', {
@@ -183,18 +196,14 @@ export class OrderService {
         address.latitude != null && address.longitude != null
           ? [address.latitude, address.longitude]
           : null;
-      const choice = await this.delivery.choose(
+      choice = await this.delivery.choose(
         organizationId,
         point,
-        subtotal,
+        itemsSum(subtotal, discount),
       );
       branchId = choice.branch.id;
-      deliveryFee = choice.price.deliveryFee;
-      minAmount = choice.price.minOrder;
-      rule = {
-        freeFrom: choice.price.freeFrom,
-        minOrder: choice.price.minOrder,
-      };
+      deliveryFee = choice.price.fee;
+      minAmount = choice.zone.minOrderSum ?? 0;
       addressSnapshot = toAddressView(
         address,
       ) as unknown as Prisma.InputJsonValue;
@@ -234,7 +243,7 @@ export class OrderService {
       });
     }
 
-    const totals = computeTotals(subtotal, deliveryFee);
+    const totals = computeTotals(subtotal, deliveryFee, discount);
 
     // 6. Qaytim: faqat naqd, jami summadan kam emas
     if (dto.cashChangeFrom != null) {
@@ -252,21 +261,13 @@ export class OrderService {
         );
     }
 
-    // 7. Mijoz ko'rgan narxlar bilan solishtirish: first the delivery fee (the rules may have changed while
-    // the guest was in the cart), then the total (menu prices)
-    if (
-      rule &&
-      dto.expectedDeliveryFee != null &&
-      dto.expectedDeliveryFee !== deliveryFee
-    ) {
+    // 7. Mijoz ko'rgan narxlar bilan solishtirish: first the delivery fee (the settings or zones may have
+    // changed while the guest was in the cart; the DTO requires expectedDeliveryFee for delivery), then the
+    // total (menu prices)
+    if (choice && dto.expectedDeliveryFee !== deliveryFee) {
       throw new AppException('delivery_fee_changed', {
         message: 'Delivery fee has changed',
-        details: {
-          deliveryFee,
-          freeFrom: rule.freeFrom,
-          minOrder: rule.minOrder,
-          total: totals.total,
-        },
+        details: { ...quoteOf(choice), total: totals.total },
       });
     }
     if (dto.expectedTotal != null && dto.expectedTotal !== totals.total) {
@@ -281,10 +282,11 @@ export class OrderService {
       });
     }
 
-    if (totals.subtotal < minAmount) {
+    const orderSum = itemsSum(totals.subtotal, totals.discount);
+    if (orderSum < minAmount) {
       throw new AppException('min_order_not_reached', {
         message: 'Order is below the minimum amount',
-        details: { minAmount, shortBy: minAmount - totals.subtotal },
+        details: { minAmount, shortBy: minAmount - orderSum },
       });
     }
 
@@ -334,6 +336,7 @@ export class OrderService {
             currency: tenant.currency,
             subtotal: totals.subtotal,
             delivery_fee: totals.deliveryFee,
+            ...deliverySnapshot(choice),
             discount: totals.discount,
             total: totals.total,
             cash_change_from: dto.cashChangeFrom ?? null,
@@ -730,3 +733,16 @@ export class OrderService {
 }
 
 export { OrderNotFoundError };
+
+/** The delivery price snapshot of the order (docs/DELIVERY.md, section 6); pickup leaves it null. */
+function deliverySnapshot(choice: DeliveryChoiceResult | undefined) {
+  if (!choice) return {};
+  return {
+    delivery_zone_id: choice.zone.id,
+    zone_name: choice.zone.name,
+    pricing_mode: choice.pricingMode,
+    distance_m: choice.price.dM,
+    delivery_fee_before_free: choice.price.feeBeforeFree,
+    free_applied: choice.price.isFree,
+  };
+}

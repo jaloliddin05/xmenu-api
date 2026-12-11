@@ -66,10 +66,13 @@ export class CreateBranchDto {
   @IsOptional()
   @IsBoolean()
   readonly acceptsPickup?: boolean;
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description:
+      'Delivery from this branch (docs/DELIVERY.md, section 2); true needs at least one active delivery zone (422 delivery_enabled_without_zone)',
+  })
   @IsOptional()
   @IsBoolean()
-  readonly acceptsDelivery?: boolean;
+  readonly deliveryEnabled?: boolean;
 }
 
 export class UpdateBranchDto {
@@ -115,10 +118,13 @@ export class UpdateBranchDto {
   @IsOptional()
   @IsBoolean()
   readonly acceptsPickup?: boolean;
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description:
+      'Delivery from this branch (docs/DELIVERY.md, section 2); true needs at least one active delivery zone (422 delivery_enabled_without_zone)',
+  })
   @IsOptional()
   @IsBoolean()
-  readonly acceptsDelivery?: boolean;
+  readonly deliveryEnabled?: boolean;
 }
 
 export class WorkingDayDto {

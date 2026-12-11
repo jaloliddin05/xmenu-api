@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { delivery_area, delivery_area_part } from '@prisma/client';
 import { AppException } from 'src/infra/errors/app-exception';
@@ -19,6 +19,15 @@ import {
   PublicDeliveryAreaDto,
 } from '../dto/delivery-area.dto';
 import { RegionCatalog } from '../regions/region-catalog';
+import { DeliveryChangeNotifier } from './delivery-change.notifier';
+
+const NO_DEFAULT_RULE = {
+  basePrice: 0,
+  includedKm: 0,
+  pricePerKm: 0,
+  minOrder: 0,
+  freeFrom: null,
+};
 
 const PARTS_ORDER = { orderBy: { position: 'asc' } } as const;
 
@@ -31,6 +40,7 @@ export class DeliveryAreaService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly catalog: RegionCatalog,
+    @Optional() private readonly changes?: DeliveryChangeNotifier,
   ) {}
 
   async get(organizationId: string): Promise<DeliveryAreaViewDto> {
@@ -64,13 +74,9 @@ export class DeliveryAreaService {
     dto: DeliveryAreaDto,
   ): Promise<DeliveryAreaViewDto> {
     const problems = areaPartsProblems(dto.parts, this.catalog.has);
-    const rule = dto.defaultRule ?? null;
-    if (dto.parts.length > 0 && !rule)
-      problems.push({
-        field: 'defaultRule',
-        code: 'required',
-        message: 'The default price is required with an area',
-      });
+    // Delivery v2 prices by delivery_settings and zones; the wave 19 default rule is optional and only stored
+    // (dropped in 23E). Without it the row keeps zeros: the area row marks that the area is set.
+    const rule = dto.defaultRule ?? NO_DEFAULT_RULE;
     if (problems.length)
       throw fieldErrorsException('invalid_settings', problems);
 
@@ -107,7 +113,7 @@ export class DeliveryAreaService {
       await tx.delivery_area.deleteMany({
         where: { organization_id: organizationId },
       });
-      if (data.length === 0 || !rule) return;
+      if (data.length === 0) return;
       await tx.delivery_area_part.createMany({ data });
       await tx.delivery_area.create({
         data: {
@@ -120,6 +126,7 @@ export class DeliveryAreaService {
         },
       });
     });
+    await this.changes?.changed(organizationId);
     return this.get(organizationId);
   }
 
@@ -132,6 +139,20 @@ export class DeliveryAreaService {
     });
     if (!area || rings.length === 0) return null;
     return { parts: rings, defaultRule: toDefaultRule(area) };
+  }
+
+  /** Rings of every part of the area (delivery v2 choice and warnings); null when the venue has none. */
+  async parts(organizationId: string): Promise<Ring[][] | null> {
+    const parts = await this.prisma.delivery_area_part.findMany({
+      where: { organization_id: organizationId },
+      select: { geometry: true },
+      ...PARTS_ORDER,
+    });
+    const rings = parts.flatMap((p) => {
+      const parsed = parseRings(p.geometry);
+      return parsed ? [parsed] : [];
+    });
+    return rings.length > 0 ? rings : null;
   }
 
   /** The area is set (deliveryAreaIsSet): tenant config. */

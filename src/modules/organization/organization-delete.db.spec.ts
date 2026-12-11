@@ -90,6 +90,17 @@ describeDb(
           domains: {
             create: { host: `${uniq()}.example.uz`, verification_token: 't' },
           },
+          delivery_settings: {
+            create: {
+              pricing_mode: 'zone',
+              fixed_price: 0,
+              base_price: 0,
+              included_km: 3,
+              per_km_price: 0,
+              rounding_step: 1000,
+              distance_coeff_permille: 1300,
+            },
+          },
           delivery_area: {
             create: {
               base_price: 9000,
@@ -192,6 +203,28 @@ describeDb(
               max_km: 10,
               min_order: 0,
             },
+          },
+          // Delivery v2: a drawn zone and the whole delivery area (polygon null)
+          zones: {
+            create: [
+              {
+                name: 'Зона 1',
+                position: 0,
+                polygon: [
+                  [41.3, 69.2],
+                  [41.31, 69.2],
+                  [41.31, 69.21],
+                ],
+                price: 5000,
+                is_active: true,
+              },
+              {
+                name: 'Вся зона доставки',
+                position: 1,
+                price: 9000,
+                is_active: true,
+              },
+            ],
           },
         },
       });
@@ -404,6 +437,12 @@ describeDb(
           },
         ),
         tenant_domain: await prisma.tenant_domain.count({ where: byOrg }),
+        delivery_settings: await prisma.delivery_settings.count({
+          where: byOrg,
+        }),
+        delivery_zone: await prisma.delivery_zone.count({
+          where: { branch_id: ids.branchId },
+        }),
         delivery_area: await prisma.delivery_area.count({ where: byOrg }),
         delivery_area_part: await prisma.delivery_area_part.count({
           where: byOrg,

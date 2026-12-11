@@ -32,7 +32,11 @@ import { DeliveryPricingService } from '../services/delivery-pricing.service';
 import { DeliveryQuoteService } from '../services/delivery-quote.service';
 import { StaffAccess } from 'src/modules/auth/access/staff-access.decorator';
 
-/** Owner (dashboard): delivery pricing of a branch and "what does delivery to this address cost". */
+/**
+ * Deprecated (wave 19, removed in 23E): delivery pricing rules of a branch and "what does delivery to this
+ * address cost". Delivery v2 prices by /organization/:id/delivery-settings and /branch/:id/delivery-zones; the
+ * rules stored here no longer price quotes or orders.
+ */
 @ApiTags('Branch')
 @ApiBearerAuth('access-token')
 @ApiUnauthorizedResponse({ description: 'No or invalid owner token' })
@@ -53,6 +57,9 @@ export class BranchDeliveryPricingController {
   @StaffAccess('venue')
   @Get(':id/delivery-pricing')
   @ApiOperation({
+    deprecated: true,
+    description:
+      'Wave 19, removed in 23E: no longer prices quotes or orders (delivery-settings and delivery-zones do)',
     summary: 'Delivery pricing of the branch: zones and distance rule',
   })
   @ApiOkResponse({ type: DeliveryPricingViewDto })
@@ -63,6 +70,9 @@ export class BranchDeliveryPricingController {
   @StaffAccess('venue')
   @Put(':id/delivery-pricing')
   @ApiOperation({
+    deprecated: true,
+    description:
+      'Wave 19, removed in 23E: no longer prices quotes or orders (delivery-settings and delivery-zones do)',
     summary:
       'Replace the delivery pricing of the branch (zones in priority order, distance rule or null)',
   })
@@ -82,6 +92,9 @@ export class BranchDeliveryPricingController {
   @StaffAccess('venue')
   @Get(':id/delivery-pricing/check')
   @ApiOperation({
+    deprecated: true,
+    description:
+      'Wave 19, removed in 23E: no longer prices quotes or orders (delivery-settings and delivery-zones do)',
     summary:
       'Delivery price from this branch to a point by its saved rules and the venue step (hours not considered)',
   })

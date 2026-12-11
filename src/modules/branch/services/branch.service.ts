@@ -20,6 +20,7 @@ import {
   CreateHoursExceptionDto,
 } from '../dto/branch.dto';
 import { AppException } from 'src/infra/errors/app-exception';
+import { DeliveryChangeNotifier } from 'src/modules/delivery/services/delivery-change.notifier';
 
 const withSchedule = {
   working_hours: { orderBy: { weekday: 'asc' } },
@@ -73,6 +74,7 @@ export class BranchService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly revalidate: RevalidateService,
+    private readonly deliveryChanges: DeliveryChangeNotifier,
   ) {}
 
   /** Branch list, hours and open state are shown by the delivery site. */
@@ -142,6 +144,8 @@ export class BranchService {
   }
 
   async create(organizationId: string, dto: CreateBranchDto) {
+    // A new branch has no zones yet: delivery is switched on after the first zone
+    if (dto.deliveryEnabled) throw noZoneForDelivery();
     const branch = await this.prisma.branch.create({
       data: {
         organization_id: organizationId,
@@ -153,29 +157,45 @@ export class BranchService {
         timezone: dto.timezone,
         sort_order: dto.sortOrder,
         accepts_pickup: dto.acceptsPickup,
-        accepts_delivery: dto.acceptsDelivery,
       },
     });
     return this.changed(organizationId, branch);
   }
 
   async update(organizationId: string, id: string, dto: UpdateBranchDto) {
-    await this.requireOwn(organizationId, id);
-    const branch = await this.prisma.branch.update({
-      where: { id },
-      data: {
-        title: dto.title,
-        address: dto.address,
-        latitude: dto.latitude,
-        longitude: dto.longitude,
-        phone: dto.phone,
-        timezone: dto.timezone,
-        sort_order: dto.sortOrder,
-        is_active: dto.isActive,
-        accepts_pickup: dto.acceptsPickup,
-        accepts_delivery: dto.acceptsDelivery,
-      },
+    const before = await this.requireOwn(organizationId, id);
+    const branch = await this.prisma.$transaction(async (tx) => {
+      if (dto.deliveryEnabled) {
+        // Under the branch row lock the zone writes take too (DeliveryZoneService): the last active zone cannot
+        // go away while delivery is being switched on
+        await tx.$queryRaw`SELECT id FROM branch WHERE id = ${id} FOR UPDATE`;
+        const active = await tx.delivery_zone.count({
+          where: { branch_id: id, is_active: true },
+        });
+        if (active === 0) throw noZoneForDelivery();
+      }
+      return tx.branch.update({
+        where: { id },
+        data: {
+          title: dto.title,
+          address: dto.address,
+          latitude: dto.latitude,
+          longitude: dto.longitude,
+          phone: dto.phone,
+          timezone: dto.timezone,
+          sort_order: dto.sortOrder,
+          is_active: dto.isActive,
+          accepts_pickup: dto.acceptsPickup,
+          delivery_enabled: dto.deliveryEnabled,
+        },
+      });
     });
+    // Delivery from the branch on or off changes what the guest sites offer (tenant cache, config, branches)
+    if (
+      dto.deliveryEnabled !== undefined &&
+      dto.deliveryEnabled !== before.delivery_enabled
+    )
+      await this.deliveryChanges.changed(organizationId);
     return this.changed(organizationId, branch);
   }
 
@@ -275,9 +295,15 @@ export class BranchService {
   private async requireOwn(organizationId: string, id: string) {
     const b = await this.prisma.branch.findFirst({
       where: { id, organization_id: organizationId },
-      select: { id: true },
+      select: { id: true, delivery_enabled: true },
     });
     if (!b)
       throw new AppException('not_found', { message: 'Branch not found' });
+    return b;
   }
 }
+
+const noZoneForDelivery = () =>
+  new AppException('delivery_enabled_without_zone', {
+    message: 'Delivery needs at least one active zone of the branch',
+  });

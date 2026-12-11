@@ -9,15 +9,20 @@ import { DeliveryAreaPublicController } from './controllers/delivery-area-public
 import { DeliveryAreaController } from './controllers/delivery-area.controller';
 import { DeliveryQuoteController } from './controllers/delivery-quote.controller';
 import { DeliveryRegionsController } from './controllers/delivery-regions.controller';
+import { DeliverySettingsController } from './controllers/delivery-settings.controller';
+import { DeliveryZoneController } from './controllers/delivery-zone.controller';
 import { RegionCatalog } from './regions/region-catalog';
 import { DeliveryAreaService } from './services/delivery-area.service';
 import { DeliveryPricingService } from './services/delivery-pricing.service';
 import { DeliveryQuoteService } from './services/delivery-quote.service';
+import { DeliverySettingsService } from './services/delivery-settings.service';
+import { DeliveryZoneService } from './services/delivery-zone.service';
 
 /**
- * Delivery pricing (docs/DELIVERY.md): branch rules and the venue delivery area for the owner, the region
- * catalog, the delivery branch and price for an address (cart quote and POST /orders), the area for the guest
- * map. Pure rules: branch/domain/delivery-pricing.ts and delivery/domain.
+ * Delivery pricing (docs/DELIVERY.md): the venue pricing settings and branch zones for the owner, the venue
+ * delivery area and the region catalog, the delivery branch, zone and price for an address (cart quote and
+ * POST /orders), the area for the guest map. Pure rules: delivery/domain. The wave 19 branch rules
+ * (/branch/:id/delivery-pricing, branch/domain/delivery-pricing.ts) are deprecated and go in 23E.
  */
 @Module({
   imports: [
@@ -33,11 +38,15 @@ import { DeliveryQuoteService } from './services/delivery-quote.service';
     DeliveryAreaPublicController,
     DeliveryAreaController,
     DeliveryRegionsController,
+    DeliverySettingsController,
+    DeliveryZoneController,
   ],
   providers: [
     DeliveryPricingService,
     DeliveryQuoteService,
     DeliveryAreaService,
+    DeliverySettingsService,
+    DeliveryZoneService,
     RegionCatalog,
   ],
   exports: [DeliveryPricingService, DeliveryQuoteService, DeliveryAreaService],

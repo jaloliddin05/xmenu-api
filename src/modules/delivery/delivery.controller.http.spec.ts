@@ -11,6 +11,8 @@ import { DeliveryQuoteController } from './controllers/delivery-quote.controller
 import { DeliveryAreaService } from './services/delivery-area.service';
 import { DeliveryPricingService } from './services/delivery-pricing.service';
 import { DeliveryQuoteService } from './services/delivery-quote.service';
+import { DeliverySettingsService } from './services/delivery-settings.service';
+import { DeliveryZoneService } from './services/delivery-zone.service';
 
 const ORG_A = '3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e';
 const ORG_B = '0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d';
@@ -35,13 +37,14 @@ interface FakeBranch {
   address: string;
   latitude: number;
   longitude: number;
-  accepts_delivery: boolean;
+  delivery_enabled: boolean;
   isOpen: boolean;
   zones: Record<string, any>[];
   distance: Record<string, any> | null;
 }
 
-describe('Delivery pricing (owner) and quote (guest)', () => {
+// Deprecated wave 19 routes (removed in 23E). The delivery v2 quote, settings and zones: delivery-v2.controller.http.spec.ts
+describe('Deprecated: delivery pricing of a branch (owner)', () => {
   let app: INestApplication;
   let branches: FakeBranch[];
   let orgs: Record<
@@ -73,8 +76,8 @@ describe('Delivery pricing (owner) and quote (guest)', () => {
             .filter(
               (b) =>
                 b.organization_id === where.organization_id &&
-                (where.accepts_delivery === undefined ||
-                  b.accepts_delivery === where.accepts_delivery),
+                (where.delivery_enabled === undefined ||
+                  b.delivery_enabled === where.delivery_enabled),
             )
             .map(withRules),
         ),
@@ -126,8 +129,11 @@ describe('Delivery pricing (owner) and quote (guest)', () => {
           // No venue area here: branch rules alone (delivery-area.controller.http.spec.ts covers the area)
           {
             provide: DeliveryAreaService,
-            useValue: { forPricing: async () => null },
+            useValue: { forPricing: async () => null, parts: async () => null },
           },
+          // The quote is delivery-v2.controller.http.spec.ts; the check does not read these
+          { provide: DeliverySettingsService, useValue: {} },
+          { provide: DeliveryZoneService, useValue: {} },
           {
             provide: TenantService,
             useValue: {
@@ -184,7 +190,7 @@ describe('Delivery pricing (owner) and quote (guest)', () => {
       address: 'Street',
       latitude: north(km),
       longitude: GUEST.lng,
-      accepts_delivery: true,
+      delivery_enabled: true,
       isOpen: true,
       zones: [],
       distance: {
@@ -349,96 +355,6 @@ describe('Delivery pricing (owner) and quote (guest)', () => {
     it("another venue's branch: 404; a bad point: 400", async () => {
       await check(GUEST.lat, 0, OTHER).expect(404);
       await check(95).expect(400);
-    });
-  });
-
-  describe('GET /delivery/quote', () => {
-    const quote = (lat: number, subtotal: number, tenant = ORG_A) =>
-      request(app.getHttpServer())
-        .get(`/delivery/quote?lat=${lat}&lng=${GUEST.lng}&subtotal=${subtotal}`)
-        .set('X-Tenant-Id', tenant);
-
-    it('the nearest open branch, its fee rounded to the venue step, not cached', async () => {
-      const res = await quote(GUEST.lat, 40000).expect(200);
-      expect(res.headers['cache-control']).toBe('no-store');
-      expect(res.body).toEqual({
-        available: true,
-        canOrder: true,
-        reason: null,
-        opensAt: null,
-        branch: { id: NEAR, title: 'Near', address: 'Street' },
-        rule: 'distance',
-        distanceKm: expect.closeTo(2.5, 1),
-        deliveryFee: 10000,
-        freeFrom: 150000,
-        minOrder: 30000,
-        shortBy: 0,
-      });
-    });
-
-    it('the nearest is closed: the next open branch delivers', async () => {
-      branches.find((b) => b.id === NEAR)!.isOpen = false;
-      const res = await quote(GUEST.lat, 40000).expect(200);
-      expect(res.body.branch.id).toBe(FAR);
-    });
-
-    it('free delivery from the threshold', async () => {
-      expect((await quote(GUEST.lat, 150000).expect(200)).body).toMatchObject({
-        deliveryFee: 0,
-        canOrder: true,
-      });
-    });
-
-    it('below the minimum: available, cannot order, shortBy', async () => {
-      expect((await quote(GUEST.lat, 25000).expect(200)).body).toMatchObject({
-        available: true,
-        canOrder: false,
-        reason: 'min_order_not_reached',
-        shortBy: 5000,
-      });
-    });
-
-    it('all covering branches closed: branch_closed with the opening', async () => {
-      for (const b of branches) b.isOpen = false;
-      expect((await quote(GUEST.lat, 40000).expect(200)).body).toMatchObject({
-        available: false,
-        canOrder: false,
-        reason: 'branch_closed',
-        opensAt: '2026-11-15T09:00:00+05:00',
-        branch: null,
-        deliveryFee: null,
-      });
-    });
-
-    it('outside every rule: out_of_delivery_zone', async () => {
-      expect((await quote(north(-20), 40000).expect(200)).body.reason).toBe(
-        'out_of_delivery_zone',
-      );
-    });
-
-    it('no branch has rules: delivery_not_configured', async () => {
-      for (const b of branches) b.distance = null;
-      expect((await quote(GUEST.lat, 40000).expect(200)).body.reason).toBe(
-        'delivery_not_configured',
-      );
-    });
-
-    it('ordering paused or off: the ordering reason first', async () => {
-      orgs[ORG_A].published_at = null;
-      expect((await quote(GUEST.lat, 40000).expect(200)).body.reason).toBe(
-        'ordering_not_published',
-      );
-      orgs[ORG_A].delivery_enabled = false;
-      expect((await quote(GUEST.lat, 40000).expect(200)).body.reason).toBe(
-        'ordering_channel_disabled',
-      );
-    });
-
-    it('needs X-Tenant-Id and a valid point', async () => {
-      await request(app.getHttpServer())
-        .get(`/delivery/quote?lat=41&lng=69`)
-        .expect(400);
-      await quote(200, 0).expect(400);
     });
   });
 });

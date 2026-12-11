@@ -1,6 +1,6 @@
 /**
- * Platform defaults written into a new venue's settings rows at signup (organization_settings and
- * organization_order_settings). They live in the database from then on, so the owner sees and edits
+ * Platform defaults written into a new venue's settings rows at signup (organization_settings,
+ * organization_order_settings and delivery_settings). They live in the database from then on, so the owner sees and edits
  * them; code that reads settings never falls back to these values (the one exception is the theme,
  * see PLATFORM_THEME). Columns not listed here start
  * empty (NULL): no brand colors, contacts or map, and no delivery zone, so delivery stays
@@ -53,6 +53,20 @@ export const PLATFORM_ORDER_SETTINGS = {
   courier_pay_per_delivery: null,
   courier_pay_included_km: null,
   courier_pay_per_km: null,
+};
+
+/**
+ * Delivery pricing of a new venue (docs/DELIVERY.md, section 2): one fixed price of 0 until the owner sets the
+ * mode, straight line x 1.3, rounded up to 1000. Delivery stays off until a branch has a zone.
+ */
+export const PLATFORM_DELIVERY_SETTINGS = {
+  pricing_mode: 'fixed' as const,
+  fixed_price: 0,
+  base_price: 0,
+  included_km: 3,
+  per_km_price: 0,
+  rounding_step: 1000,
+  distance_coeff_permille: 1300,
 };
 
 /**
