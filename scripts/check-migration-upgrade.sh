@@ -17,7 +17,8 @@
 #    confirmed, the stop rows keep the whole dish, one row per branch/dish/size is enforced,
 # 7. before $DELIVERY_V2_MIGRATION gives five venues wave 19 delivery rules (only zones, only distance rules,
 #    only a default rule with and without a per-km price, everything together) and checks the venue settings,
-#    the zones and branch.delivery_enabled they become (docs/DELIVERY.md, section 12).
+#    the zones and branch.delivery_enabled they become (docs/DELIVERY.md, section 12),
+# 8. checks that one iiko organization belongs to one live integration (a disconnected one frees it).
 #
 # DATABASE_URL must point at an EMPTY scratch database: the script refuses to run otherwise.
 # Needs psql and the project's dependencies (npx prisma). Exit code 1 on any mismatch.
@@ -345,6 +346,16 @@ if [ "$enabled" != "$expected_enabled" ]; then
 fi
 must_fail "a second whole-area zone on one branch" \
   "insert into delivery_zone (id, branch_id, name, position, is_active, updated_at) values ('00000000-0000-4000-8000-0000000007e1', '00000000-0000-4000-8000-000000000731', 'x', 9, true, now())"
+
+echo "== one live integration per iiko organization (20261210090000_pos_external_org_unique)"
+pos_int() { # id organization status external_org_id
+  echo "insert into pos_integration (id, organization_id, status, external_org_id, updated_at) values ('00000000-0000-4000-8000-0000000008$1', '00000000-0000-4000-8000-000000000$2', '$3', 'iiko-dup', now())"
+}
+"${PSQL[@]}" -c "$(pos_int 01 701 draft)"
+must_fail "a second live integration on one iiko organization" "$(pos_int 02 702 draft)"
+"${PSQL[@]}" -c "update pos_integration set status = 'disconnected' where id = '00000000-0000-4000-8000-000000000801'"
+"${PSQL[@]}" -c "$(pos_int 02 702 active)"
+must_fail "a disconnected integration coming back next to a live one"   "update pos_integration set status = 'needs_reconnect' where id = '00000000-0000-4000-8000-000000000801'"
 
 echo "== schema matches the datamodel"
 npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$ROOT/prisma/schema.prisma" --exit-code
