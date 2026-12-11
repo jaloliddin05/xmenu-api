@@ -184,6 +184,24 @@ describe('PaymeProtocol', () => {
     });
   });
 
+  it('a Perform that loses the race to a parallel one answers its result, not -31008 (audit B-02)', async () => {
+    const { store, payme } = setup();
+    await create(payme);
+    // The other PerformTransaction commits after this one read the transaction (state 1), before it reads the order
+    const findOrder = store.findOrder.bind(store);
+    store.findOrder = async (id) => {
+      await store.performTx(store.txs[0], now);
+      return findOrder(id);
+    };
+    const p: any = await call(payme, 'PerformTransaction', { id: 'p1' });
+    expect(p.result).toEqual({
+      transaction: 't1',
+      perform_time: now,
+      state: 2,
+    });
+    expect(store.paid).toEqual(['o1']);
+  });
+
   it('repeated CreateTransaction with the same id returns the same transaction', async () => {
     const { store, payme } = setup();
     const a: any = await create(payme);

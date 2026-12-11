@@ -1,8 +1,13 @@
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import { OrderTransitionService } from 'src/modules/order/services/order-transition.service';
-import { ClickOrder, ClickPayment, ClickStore } from '../domain/click-protocol';
-import { lockOrder } from './order-lock';
+import {
+  ClickOrder,
+  ClickPaidResult,
+  ClickPayment,
+  ClickStore,
+} from '../domain/click-protocol';
+import { lockOrder, lockPayment } from './order-lock';
 
 const toPayment = (p: {
   seq: number;
@@ -98,38 +103,51 @@ export class PrismaClickStore implements ClickStore {
     }
   }
 
-  async markPaid(payment: ClickPayment): Promise<boolean> {
+  async markPaid(payment: ClickPayment): Promise<ClickPaidResult> {
     const result = await this.prisma.$transaction(async (tx) => {
       await lockOrder(tx, payment.orderId);
+      // Read again under the lock: a parallel Complete of the same payment may have paid it since the protocol read
+      // it (audit B-02). A paid payment never goes back to cancelled.
+      const status = await lockPayment(tx, payment.seq);
+      if (status === 'paid' || status === 'refunded')
+        return { outcome: 'already_paid' as const };
+      if (status !== 'created') return { outcome: 'cancelled' as const };
+
       const order = await tx.customer_order.findUniqueOrThrow({
         where: { id: payment.orderId },
-        select: { status: true },
+        select: { status: true, payment_method: true },
       });
-
-      if (order.status !== 'awaiting_payment') {
+      if (
+        order.status !== 'awaiting_payment' ||
+        order.payment_method !== 'click'
+      ) {
         // Buyurtma shu orada bekor bo'ldi / muddati tugadi — pul olinmaydi.
-        await tx.order_payment.update({
-          where: { seq: payment.seq },
+        await tx.order_payment.updateMany({
+          where: { seq: payment.seq, status: 'created' },
           data: { status: 'cancelled', cancelled_at: new Date() },
         });
-        return null;
+        return { outcome: 'cancelled' as const };
       }
 
-      await tx.order_payment.update({
-        where: { seq: payment.seq },
+      await tx.order_payment.updateMany({
+        where: { seq: payment.seq, status: 'created' },
         data: { status: 'paid', performed_at: new Date() },
       });
-      return this.transitions.transitionInTx(tx, {
+      const transition = await this.transitions.transitionInTx(tx, {
         orderId: payment.orderId,
         to: 'pending_acceptance',
         actor: 'payment',
         note: 'click',
       });
+      return { outcome: 'paid' as const, transition };
     });
 
-    if (!result) return false;
-    this.transitions.dispatchEffects(result.order, result.effects);
-    return true;
+    if (result.outcome === 'paid')
+      this.transitions.dispatchEffects(
+        result.transition.order,
+        result.transition.effects,
+      );
+    return result.outcome;
   }
 
   async markCancelled(payment: ClickPayment, _reason: string) {

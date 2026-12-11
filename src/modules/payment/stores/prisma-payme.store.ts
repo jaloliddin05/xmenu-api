@@ -127,6 +127,8 @@ export class PrismaPaymeStore implements PaymeStore {
       const p = await tx.order_payment.findUniqueOrThrow({
         where: { id: t.ourId },
       });
+      // A parallel PerformTransaction of the same transaction performed it first: the same answer, nothing changes
+      if (p.provider_state === 2) return { payment: p, transition: null };
       const order = await tx.customer_order.findUniqueOrThrow({
         where: { id: t.orderId },
         select: { status: true },
@@ -152,10 +154,11 @@ export class PrismaPaymeStore implements PaymeStore {
       return { payment: updated, transition };
     });
 
-    this.transitions.dispatchEffects(
-      done.transition.order,
-      done.transition.effects,
-    );
+    if (done.transition)
+      this.transitions.dispatchEffects(
+        done.transition.order,
+        done.transition.effects,
+      );
     return toTx(done.payment);
   }
 
