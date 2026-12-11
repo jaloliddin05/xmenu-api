@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { rateLimitKeyIp } from 'src/infra/http/request-helpers';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import {
@@ -128,12 +129,12 @@ export class StaffInvitationService {
 
     await this.rateLimit.hit([
       {
-        key: `sinvite:rl:${phone}:${ctx.ip}`,
+        key: `sinvite:rl:${phone}:${rateLimitKeyIp(ctx.ip)}`,
         limit: 10,
         ttlSeconds: ACCEPT_WINDOW_SECONDS,
       },
       {
-        key: `sinvite:rl:ip:${ctx.ip}`,
+        key: `sinvite:rl:ip:${rateLimitKeyIp(ctx.ip)}`,
         limit: 60,
         ttlSeconds: ACCEPT_WINDOW_SECONDS,
       },

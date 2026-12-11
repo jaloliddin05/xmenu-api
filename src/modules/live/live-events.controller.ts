@@ -21,7 +21,10 @@ import {
   requestCtx,
   requireStaffOrganizationId,
 } from 'src/infra/http/request-helpers';
-import type { StaffRequest } from 'src/infra/http/request-helpers';
+import {
+  rateLimitKeyIp,
+  type StaffRequest,
+} from 'src/infra/http/request-helpers';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import { StaffAccess } from 'src/modules/auth/access/staff-access.decorator';
 import { Public } from 'src/modules/auth/decorators/public.decorator';
@@ -115,7 +118,7 @@ export class LiveEventsController {
       lastEventId,
       expiresAt: tokenExpiry(req.headers.authorization),
       revoke: { kind: 'staff', sid: req.user.sid },
-      limits: { user: req.user.id, ip: requestCtx(req).ip },
+      limits: { user: req.user.id, ip: rateLimitKeyIp(requestCtx(req).ip) },
     });
     answered(res);
   }
@@ -145,7 +148,7 @@ export class LiveEventsController {
       revoke: { kind: 'guest', sid: me.sid },
       limits: {
         guest: `${me.tenantId}:${me.customerId}`,
-        ip: requestCtx(req).ip,
+        ip: rateLimitKeyIp(requestCtx(req).ip),
       },
     });
     answered(res);
@@ -169,7 +172,7 @@ export class LiveEventsController {
       audience: 'public',
       orgId: req.tenant.id,
       lastEventId,
-      limits: { ip: requestCtx(req).ip },
+      limits: { ip: rateLimitKeyIp(requestCtx(req).ip) },
     });
     answered(res);
   }

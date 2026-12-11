@@ -2,7 +2,7 @@ import { Controller, Get, Headers, Req, Res } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { AppException } from 'src/infra/errors/app-exception';
-import { requestCtx } from 'src/infra/http/request-helpers';
+import { rateLimitKeyIp, requestCtx } from 'src/infra/http/request-helpers';
 import { LiveStreamService } from 'src/modules/live/live-stream.service';
 import type { Tenant } from 'src/modules/tenant/tenant.service';
 import { CurrentTenant } from '../../tenant/current-tenant.decorator';
@@ -56,7 +56,7 @@ export class TelegramVerificationEventsController {
       view: () => ({}),
       // The session ends: the page shows "expired" by its own countdown, the stream has nothing more to say
       expiresAt: endsAt,
-      limits: { ip: requestCtx(req).ip },
+      limits: { ip: rateLimitKeyIp(requestCtx(req).ip) },
     });
     if (!res.headersSent) throw new AppException('internal_error');
   }
