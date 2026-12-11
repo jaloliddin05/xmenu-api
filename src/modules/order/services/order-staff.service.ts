@@ -227,7 +227,7 @@ export class OrderStaffService {
       limit?: number;
     },
   ) {
-    const limit = Math.min(Math.max(q.limit ?? 30, 1), 100);
+    const limit = Math.min(Math.max(Math.trunc(q.limit ?? 30) || 30, 1), 100);
     const timers = await this.settings.get(organizationId);
     const rows = await this.prisma.customer_order.findMany({
       where: {
