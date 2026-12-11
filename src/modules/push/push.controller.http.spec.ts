@@ -4,6 +4,7 @@ import { createHttpApp, staffToken } from 'src/infra/testing/http-app.fake';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import { PushController } from './push.controller';
 import { PushSubscriptionService } from './push-subscription.service';
+import { fakePushSubscriptionTable } from './push-subscription.fake';
 import { WEB_PUSH_SENDER } from './web-push.sender';
 
 /** GET /push/public-key, POST/DELETE /push/subscriptions (docs/API.md, "Web push сотрудникам"). */
@@ -38,20 +39,10 @@ describe('web push routes', () => {
               .length,
         ),
       },
-      staff_push_subscription: {
-        upsert: jest.fn(async ({ where, create, update }) => {
-          const found = rows.find((r) => r.endpoint === where.endpoint);
-          if (found) Object.assign(found, update);
-          else rows.push({ ...create });
-        }),
-        deleteMany: jest.fn(async ({ where }) => {
-          const before = rows.length;
-          rows = rows.filter(
-            (r) => !Object.entries(where).every(([k, v]) => r[k] === v),
-          );
-          return { count: before - rows.length };
-        }),
-      },
+      staff_push_subscription: fakePushSubscriptionTable(
+        () => rows,
+        (r) => (rows = r),
+      ),
     };
     app = await createHttpApp(
       {
@@ -197,11 +188,13 @@ describe('web push routes', () => {
     }).expect(400);
   });
 
-  it('another staff member signing in on the browser takes the endpoint over', async () => {
+  it("another staff member's endpoint is refused (403) and stays with its owner", async () => {
     await subscribe('operator', { endpoint: ENDPOINT, keys: KEYS }).expect(204);
-    await subscribe('owner', { endpoint: ENDPOINT, keys: KEYS }).expect(204);
+    const res = await subscribe('owner', { endpoint: ENDPOINT, keys: KEYS });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('forbidden');
     expect(rows).toHaveLength(1);
-    expect(rows[0].user_id).toBe('owner');
+    expect(rows[0].user_id).toBe('operator');
   });
 
   it('unsubscribes its own endpoint; another user cannot remove it (same 204)', async () => {
@@ -213,7 +206,15 @@ describe('web push routes', () => {
   });
 
   it.each([
-    ['an http endpoint', { endpoint: 'http://push.example/x', keys: KEYS }],
+    [
+      'an http endpoint',
+      { endpoint: 'http://fcm.googleapis.com/x', keys: KEYS },
+    ],
+    ['an internal address', { endpoint: 'https://10.0.0.5/x', keys: KEYS }],
+    [
+      'a host that is not a push service',
+      { endpoint: 'https://evil.example/x', keys: KEYS },
+    ],
     ['no keys', { endpoint: ENDPOINT }],
     [
       'a key that is not base64url',

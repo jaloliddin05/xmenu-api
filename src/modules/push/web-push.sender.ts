@@ -1,5 +1,10 @@
+import { Agent } from 'node:https';
 import { Injectable } from '@nestjs/common';
 import * as webPush from 'web-push';
+import {
+  BlockedAddressError,
+  publicOnlyLookup,
+} from 'src/infra/http/public-lookup';
 import { loadWebPushConfig, type WebPushConfig } from './push.config';
 
 export const WEB_PUSH_SENDER = Symbol('WEB_PUSH_SENDER');
@@ -54,6 +59,8 @@ export function pushResult(status: number | null): PushSendResult {
 @Injectable()
 export class WebPushSender implements PushSender {
   private readonly config: WebPushConfig | null = loadWebPushConfig();
+  /** A name that resolves to a non-public address never connects, whatever endpoint is stored (audit B-03). */
+  private readonly agent = new Agent({ lookup: publicOnlyLookup() });
 
   get publicKey(): string | null {
     return this.config?.publicKey ?? null;
@@ -82,13 +89,23 @@ export class WebPushSender implements PushSender {
             privateKey: this.config.privateKey,
           },
           timeout: 10_000,
+          agent: this.agent,
         },
       );
       return pushResult(res.statusCode);
     } catch (e) {
+      // The same address will not become public later: no retries
+      if (isBlocked(e)) return { kind: 'rejected', status: 0 };
       return pushResult(
         e instanceof webPush.WebPushError ? e.statusCode : null,
       );
     }
   }
+}
+
+function isBlocked(e: unknown): boolean {
+  return (
+    e instanceof BlockedAddressError ||
+    (e instanceof Error && e.cause instanceof BlockedAddressError)
+  );
 }

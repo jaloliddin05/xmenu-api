@@ -205,6 +205,8 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   int('TRANSLATION_IP_RATE_LIMIT'),
   int('TRANSLATION_IP_RATE_WINDOW_SECONDS'),
   int('TRANSLATION_MAX_TEXT'),
+  int('TRANSLATION_DAILY_LIMIT_TENANT'),
+  int('TRANSLATION_DAILY_LIMIT_PLATFORM'),
 ];
 
 /** Problem with one set value, or null. Never includes the value: it may be a secret. */

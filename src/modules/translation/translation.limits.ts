@@ -14,3 +14,12 @@ export const translationRate = () => ({
   limit: num(process.env.TRANSLATION_RATE_LIMIT, 30),
   ttlSeconds: num(process.env.TRANSLATION_RATE_WINDOW_SECONDS, 600),
 });
+
+/** Translation requests per venue per day of Asia/Tashkent (TRANSLATION_DAILY_LIMIT_TENANT, default 200). */
+export const translationDailyLimitTenant = () =>
+  num(process.env.TRANSLATION_DAILY_LIMIT_TENANT, 200);
+/** Translation requests of the whole platform per day (TRANSLATION_DAILY_LIMIT_PLATFORM, default 2000). */
+export const translationDailyLimitPlatform = () =>
+  num(process.env.TRANSLATION_DAILY_LIMIT_PLATFORM, 2000);
+/** Tokens the model may answer with: a menu text translated into three languages fits well within it. */
+export const TRANSLATION_MAX_TOKENS = 1500;

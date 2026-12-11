@@ -136,7 +136,13 @@ export class LiveStreamService {
     const cleanups: (() => void)[] = [];
 
     const write = (chunk: string) => {
-      if (!closed) res.write(chunk);
+      if (closed) return;
+      // The socket buffer is full: a public client that does not read must not pile up memory on the process
+      // (audit B-11). It reconnects and refetches; staff and guest streams keep their buffer.
+      if (!res.write(chunk) && o.audience === 'public') {
+        this.logger.warn(`slow public stream of venue ${o.orgId} closed`);
+        close();
+      }
     };
     const send = (event: LiveEvent) => {
       if (!accept(event.envelope)) return;
