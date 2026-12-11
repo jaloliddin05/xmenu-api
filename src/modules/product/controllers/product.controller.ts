@@ -31,7 +31,6 @@ import {
 } from 'src/infra/helper/upload/multer-upload';
 import MoveProductDto from '../dto/move-product.dto';
 import { UpdateProductDto } from '../dto/update-product.dto';
-import { UploadProductImagesDto } from '../dto/product-image.dot';
 import {
   requireStaffOrganizationId,
   type StaffRequest,
@@ -156,6 +155,18 @@ export class ProductController {
   @Patch('/:id/images')
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Upload images for a product' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        images: {
+          type: 'array',
+          items: { type: 'string', format: 'binary' },
+          description: 'Product images (file parts only)',
+        },
+      },
+    },
+  })
   @UseInterceptors(
     FileFieldsInterceptor([{ name: 'images', maxCount: 10 }], {
       storage: MulterStorage('uploads/image/products'),
@@ -166,7 +177,6 @@ export class ProductController {
   async uploadImages(
     @Param('id') id: string,
     @UploadedFiles() files: { images?: Express.Multer.File[] },
-    @Body() dto: UploadProductImagesDto,
     @Req() req: StaffRequest,
   ) {
     return this.productService.addProductImages(

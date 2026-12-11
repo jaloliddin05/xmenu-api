@@ -63,24 +63,6 @@ class UpdateOrganizationDto {
   readonly slug?: string;
 
   @ApiProperty({
-    description: `logo`,
-    type: 'string',
-    format: 'binary',
-    required: false,
-  })
-  @IsOptional()
-  logo?: any;
-
-  @ApiProperty({
-    description: `banner`,
-    type: 'string',
-    format: 'binary',
-    required: false,
-  })
-  @IsOptional()
-  banner?: any;
-
-  @ApiProperty({
     example: [
       { id: 'uuid1', lang: 'en', description: 'Fresh and healthy' },
       { id: 'uuid2', lang: 'uz', description: 'Yangi va foydali' },

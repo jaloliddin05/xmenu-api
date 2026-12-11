@@ -37,16 +37,6 @@ class UpdateEmployeeDto {
   @IsOptional()
   @IsString()
   readonly last_name?: string;
-
-  @ApiProperty({
-    description: `image`,
-    example: 'image',
-    type: 'string',
-    format: 'binary',
-    required: false,
-  })
-  @IsOptional()
-  avatar;
 }
 
 export default UpdateEmployeeDto;

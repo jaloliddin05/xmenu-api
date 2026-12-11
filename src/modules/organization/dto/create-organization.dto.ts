@@ -11,7 +11,7 @@ class CreateOrganizationDto {
   })
   @IsNotEmpty()
   @IsEnum(OrganizationTypeEnum)
-  readonly type: any;
+  readonly type: string;
 
   @ApiProperty({
     description: `name`,

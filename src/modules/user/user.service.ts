@@ -33,17 +33,21 @@ export class UserService {
   }
 
   async update(id: string, data: UpdateUserDto, file?: Express.Multer.File) {
-    const avatar: { avatar_id?: string; url?: string } = {};
+    // Named columns only: a body never reaches Prisma as is (a nested relation input wrote into other venues, B-01)
+    const fields: Prisma.userUncheckedUpdateInput = {
+      email: data.email,
+      first_name: data.first_name,
+      last_name: data.last_name,
+    };
     if (file) {
       const newAvatar = await this.updateImage(file, id);
-      avatar.avatar_id = newAvatar.id;
-      avatar.url = newAvatar.url;
+      fields.avatar_id = newAvatar.id;
+      fields.url = newAvatar.url;
     }
 
     const user = await this.prismaService.user.update({
       where: { id },
-      // the DTO is looser than the Prisma input type
-      data: { ...data, ...avatar } as Prisma.userUncheckedUpdateInput,
+      data: fields,
       include: { avatar: true }, // agar file ma'lumotini ham qaytarmoqchi bo'lsangiz
     });
     return toStaffUser(user);

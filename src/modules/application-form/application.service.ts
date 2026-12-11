@@ -13,7 +13,13 @@ export class ApplicationService {
   async create(dto: CreateApplicationDto): Promise<{ id: string }> {
     // 1️⃣ DB ga yozish
     const application = await this.prisma.application.create({
-      data: dto,
+      data: {
+        fullName: dto.fullName,
+        phone: dto.phone,
+        plan: dto.plan,
+        description: dto.description,
+        from: dto.from,
+      },
     });
 
     // 2️⃣ Telegram ga yuborish: best effort, the application is already saved

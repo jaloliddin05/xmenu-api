@@ -1331,7 +1331,20 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/UpdateUserDto"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/UpdateUserDto"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "avatar": {
+                        "type": "string",
+                        "format": "binary"
+                      }
+                    }
+                  }
+                ]
               }
             }
           }
@@ -1451,7 +1464,24 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/UpdateOrganizationDto"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/UpdateOrganizationDto"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "logo": {
+                        "type": "string",
+                        "format": "binary"
+                      },
+                      "banner": {
+                        "type": "string",
+                        "format": "binary"
+                      }
+                    }
+                  }
+                ]
               }
             }
           }
@@ -8268,7 +8298,17 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/UploadProductImagesDto"
+                "type": "object",
+                "properties": {
+                  "images": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "description": "Product images (file parts only)"
+                  }
+                }
               }
             }
           }
@@ -10858,12 +10898,6 @@
             "type": "string",
             "description": "last_name",
             "example": ""
-          },
-          "avatar": {
-            "type": "string",
-            "description": "image",
-            "example": "image",
-            "format": "binary"
           }
         }
       },
@@ -10884,16 +10918,6 @@
             "type": "string",
             "description": "Public slug: 3-63 chars: a-z, 0-9 and single dashes between words; must not look like an id or be a name reserved by the platform. Taken by another venue: 409 slug_taken",
             "example": "cafe-example"
-          },
-          "logo": {
-            "type": "string",
-            "description": "logo",
-            "format": "binary"
-          },
-          "banner": {
-            "type": "string",
-            "description": "banner",
-            "format": "binary"
           },
           "translations": {
             "example": [
@@ -16973,22 +16997,6 @@
             "example": ""
           }
         }
-      },
-      "UploadProductImagesDto": {
-        "type": "object",
-        "properties": {
-          "images": {
-            "description": "Product images",
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "binary"
-            }
-          }
-        },
-        "required": [
-          "images"
-        ]
       },
       "CreateAdditionalProductGroupTranslationDto": {
         "type": "object",
