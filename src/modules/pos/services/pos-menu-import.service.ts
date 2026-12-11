@@ -16,7 +16,8 @@ import { POS_PROVIDER, PosMenu, PosMenuItem } from '../provider/pos-provider';
 import type { PosProvider } from '../provider/pos-provider';
 import { isPosLive } from '../domain/pos-steps';
 import { PosAlertService } from './pos-alert.service';
-import { PosImageStore, StoredImage } from './pos-image.store';
+import { iikoImageBudget, PosImageStore, StoredImage } from './pos-image.store';
+import { FileService } from 'src/modules/file/file.service';
 import { PosKeyring } from './pos-keyring';
 import { lockPosIntegration } from './pos-lock';
 
@@ -106,6 +107,7 @@ export class PosMenuImportService {
     private readonly images: PosImageStore,
     private readonly revalidate: RevalidateService,
     private readonly alerts: PosAlertService,
+    private readonly files: FileService,
   ) {}
 
   private async sourceLang(row: ImportedIntegration): Promise<string> {
@@ -269,6 +271,7 @@ export class PosMenuImportService {
       }
       const plan = await this.plan(row, menu, lang, options);
       const pictures = await this.download(plan.products);
+      const released: string[] = [];
       // A picture that failed is tried again next time: the menu is not counted as imported in full
       const complete = plan.products.every(
         (p) => !p.downloadImage || pictures.has(p.source.externalId),
@@ -289,10 +292,12 @@ export class PosMenuImportService {
             pictures,
             lang,
             complete ? hash : null,
+            released,
           );
         },
         { timeout: TX_TIMEOUT_MS },
       );
+      await this.releaseFiles(released);
     } catch (e) {
       if (e instanceof DisconnectedDuringImport) {
         this.logger.log(`integration ${row.id} disconnected during the import`);
@@ -357,14 +362,26 @@ export class PosMenuImportService {
     throw err;
   }
 
-  /** POS pictures that changed; a picture that fails stays as it was and is tried next time. */
+  /**
+   * POS pictures that changed; a picture that fails stays as it was and is tried next time. One import copies at
+   * most IIKO_IMAGE_MAX_COUNT pictures and IIKO_IMAGE_MAX_TOTAL_MB megabytes; the rest is skipped with a warning
+   * and counts as not copied, so the menu is not marked imported in full and the next import carries on.
+   */
   private async download(products: PlannedProduct[]) {
     const out = new Map<string, StoredImage>();
     const byUrl = new Map<string, StoredImage | null>();
+    const seen = new Set<string>();
+    const budget = iikoImageBudget();
+    let bytes = 0;
+    let skipped = 0;
     for (const p of products) {
       const url = p.downloadImage;
       if (!url) continue;
       if (!byUrl.has(url)) {
+        if (byUrl.size >= budget.count || bytes >= budget.bytes) {
+          skipped++;
+          continue;
+        }
         byUrl.set(
           url,
           await this.images.fetch(url).catch((e: unknown) => {
@@ -376,9 +393,31 @@ export class PosMenuImportService {
         );
       }
       const stored = byUrl.get(url);
-      if (stored) out.set(p.source.externalId, stored);
+      if (stored) {
+        out.set(p.source.externalId, stored);
+        if (!seen.has(url)) {
+          seen.add(url);
+          bytes += stored.size;
+        }
+      }
     }
+    if (skipped)
+      this.logger.warn(
+        `POS pictures over the import ceiling (${budget.count} pictures, ${budget.bytes / 1024 / 1024} MB): ${skipped} skipped until the next import`,
+      );
     return out;
+  }
+
+  /** Files no row points at any more (replaced POS pictures): removed from the disk after the commit. */
+  private async releaseFiles(paths: string[]): Promise<void> {
+    for (const path of new Set(paths)) {
+      try {
+        if (!(await this.files.pathInUse(path)))
+          this.files.deleteFileWithFs(path);
+      } catch (e) {
+        this.logger.warn(`POS picture file not removed: ${errorMessage(e)}`);
+      }
+    }
   }
 
   private async apply(
@@ -388,6 +427,7 @@ export class PosMenuImportService {
     pictures: Map<string, StoredImage>,
     lang: string,
     hash: string | null,
+    released: string[],
   ) {
     const orgId = row.organization_id;
     const categoryIds = new Map<string, string>();
@@ -469,6 +509,15 @@ export class PosMenuImportService {
       }
       const picture = pictures.get(item.externalId);
       if (picture) {
+        const replaced = await tx.file.findMany({
+          where: { product_id: id, from_pos: true },
+          select: { path: true },
+        });
+        released.push(
+          ...replaced
+            .map((f) => f.path)
+            .filter((x): x is string => !!x && x !== picture.path),
+        );
         await tx.file.deleteMany({ where: { product_id: id, from_pos: true } });
         await tx.file.create({
           data: {

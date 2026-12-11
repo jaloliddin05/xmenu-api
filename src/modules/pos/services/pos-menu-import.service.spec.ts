@@ -34,6 +34,7 @@ describe('PosMenuImportService', () => {
   let menu: PosMenu;
   let provider: { fetchMenu: jest.Mock };
   let images: { fetch: jest.Mock };
+  let files: { pathInUse: jest.Mock; deleteFileWithFs: jest.Mock };
   let revalidate: { addRevalidationJob: jest.Mock };
   let alerts: Record<string, jest.Mock>;
   let service: PosMenuImportService;
@@ -81,7 +82,14 @@ describe('PosMenuImportService', () => {
         url: '/image/products/pos/abc.jpg',
         path: 'uploads/image/products/pos/abc.jpg',
         hash: 'abc',
+        size: 1000,
       })),
+    };
+    files = {
+      pathInUse: jest.fn(async (path: string) =>
+        db.data.file.some((f) => f.path === path),
+      ),
+      deleteFileWithFs: jest.fn(),
     };
     revalidate = { addRevalidationJob: jest.fn(async () => undefined) };
     alerts = {
@@ -98,6 +106,7 @@ describe('PosMenuImportService', () => {
       images as any,
       revalidate as any,
       alerts as any,
+      files as any,
     );
   });
 
@@ -244,6 +253,123 @@ describe('PosMenuImportService', () => {
     menu.items[0] = { ...menu.items[0], imageUrl: 'https://img/mine.jpg' };
     await service.import(row);
     expect(images.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a replaced POS picture leaves the disk once no row points at it; a shared one stays', async () => {
+    await firstImport();
+    const lagman = links('product').find((l) => l.external_id === 'i-new')!;
+    expect(files.deleteFileWithFs).not.toHaveBeenCalled();
+
+    // Another dish row shares the old file (same content hash): it must stay
+    db.seed('file', {
+      path: 'uploads/image/products/pos/abc.jpg',
+      url: '/image/products/pos/abc.jpg',
+      from_pos: true,
+      product_id: t.theirs.product.id,
+    });
+    images.fetch.mockResolvedValueOnce({
+      url: '/image/products/pos/def.jpg',
+      path: 'uploads/image/products/pos/def.jpg',
+      hash: 'def',
+      size: 1000,
+    });
+    menu.items = menu.items.map((i) =>
+      i.externalId === 'i-new' ? { ...i, imageUrl: 'https://img/new.jpg' } : i,
+    );
+    await service.import(row);
+    expect(files.deleteFileWithFs).not.toHaveBeenCalled();
+    expect(
+      db.data.file.filter((f) => f.product_id === lagman.product_id),
+    ).toMatchObject([{ path: 'uploads/image/products/pos/def.jpg' }]);
+
+    // Nobody shares it now: the next replacement removes the file
+    db.data.file = db.data.file.filter(
+      (f) => f.product_id !== t.theirs.product.id,
+    );
+    images.fetch.mockResolvedValueOnce({
+      url: '/image/products/pos/ghi.jpg',
+      path: 'uploads/image/products/pos/ghi.jpg',
+      hash: 'ghi',
+      size: 1000,
+    });
+    menu.items = menu.items.map((i) =>
+      i.externalId === 'i-new'
+        ? { ...i, imageUrl: 'https://img/newer.jpg' }
+        : i,
+    );
+    await service.import(row);
+    expect(files.deleteFileWithFs).toHaveBeenCalledTimes(1);
+    expect(files.deleteFileWithFs).toHaveBeenCalledWith(
+      'uploads/image/products/pos/def.jpg',
+    );
+  });
+
+  it('the same file again is not removed', async () => {
+    await firstImport();
+    menu.items = menu.items.map((i) =>
+      i.externalId === 'i-new'
+        ? { ...i, imageUrl: 'https://img/other.jpg' }
+        : i,
+    );
+    await service.import(row);
+    expect(files.deleteFileWithFs).not.toHaveBeenCalled();
+  });
+
+  describe('picture ceiling per import', () => {
+    afterEach(() => {
+      delete process.env.IIKO_IMAGE_MAX_COUNT;
+      delete process.env.IIKO_IMAGE_MAX_TOTAL_MB;
+    });
+
+    const withPictures = () => {
+      menu.items.splice(
+        2,
+        0,
+        item('i-new2', 'Манты', { imageUrl: 'https://img/manty.jpg' }),
+        item('i-new3', 'Шурпа', { imageUrl: 'https://img/shurpa.jpg' }),
+      );
+    };
+
+    it('stops at IIKO_IMAGE_MAX_COUNT, imports the rest of the menu and carries on next time', async () => {
+      process.env.IIKO_IMAGE_MAX_COUNT = '2';
+      withPictures();
+      await firstImport();
+      expect(images.fetch).toHaveBeenCalledTimes(2);
+      expect(row.menu_import_error).toBeNull();
+      expect(myProducts()).toHaveLength(4);
+      // Not imported in full: the nightly import does not skip it
+      expect(row.menu_hash ?? null).toBeNull();
+
+      await service.import(row);
+      expect(images.fetch).toHaveBeenCalledTimes(3);
+      expect(row.menu_hash).toEqual(expect.any(String));
+    });
+
+    it('stops at IIKO_IMAGE_MAX_TOTAL_MB', async () => {
+      process.env.IIKO_IMAGE_MAX_TOTAL_MB = '1';
+      images.fetch.mockResolvedValue({
+        url: '/image/products/pos/abc.jpg',
+        path: 'uploads/image/products/pos/abc.jpg',
+        hash: 'abc',
+        size: 600 * 1024,
+      });
+      withPictures();
+      await firstImport();
+      // 600 KB + 600 KB passes the 1 MB budget: the third picture waits
+      expect(images.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('a repeated address counts once', async () => {
+      process.env.IIKO_IMAGE_MAX_COUNT = '1';
+      menu.items.splice(
+        2,
+        0,
+        item('i-new2', 'Манты', { imageUrl: 'https://img/lagman.jpg' }),
+      );
+      await firstImport();
+      expect(images.fetch).toHaveBeenCalledTimes(1);
+      expect(row.menu_hash ?? null).not.toBeNull();
+    });
   });
 
   it('a picture that fails is skipped; the import still succeeds', async () => {
