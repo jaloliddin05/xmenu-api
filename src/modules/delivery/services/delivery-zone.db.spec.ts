@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { BranchService } from 'src/modules/branch/services/branch.service';
+import { DeliverySettingsService } from './delivery-settings.service';
 import { DeliveryZoneService } from './delivery-zone.service';
 
 /**
@@ -18,6 +19,7 @@ describeDb('delivery zones under concurrency (PostgreSQL)', () => {
   let prisma: PrismaClient;
   let zones: DeliveryZoneService;
   let branches: BranchService;
+  let settings: DeliverySettingsService;
   const orgs: string[] = [];
 
   beforeAll(() => {
@@ -29,11 +31,13 @@ describeDb('delivery zones under concurrency (PostgreSQL)', () => {
       area as never,
       changes as never,
     );
+    settings = new DeliverySettingsService(prisma as never, changes as never);
     branches = new BranchService(
       prisma as never,
       {
         addRevalidationJob: async () => undefined,
       } as never,
+      changes as never,
     );
   });
   afterAll(async () => {
@@ -108,6 +112,47 @@ describeDb('delivery zones under concurrency (PostgreSQL)', () => {
         where: { branch_id: branchId, is_active: true },
       });
       expect(branch.delivery_enabled && active === 0).toBe(false);
+    }
+  });
+
+  it('the mode "zone" and a new zone without a price at once: one wins, never an active unpriced zone in mode zone', async () => {
+    for (let i = 0; i < 8; i++) {
+      const { orgId, branchId, zoneId } = await venue();
+      await prisma.delivery_zone.update({
+        where: { id: zoneId },
+        data: { price: 5000 },
+      });
+      const toZoneMode = {
+        pricingMode: 'zone',
+        fixedPrice: 10000,
+        basePrice: 0,
+        includedKm: 3,
+        perKmPrice: 0,
+        roundingStep: 1000,
+        distanceCoeffPermille: 1300,
+      } as never;
+      const results = await Promise.allSettled([
+        settings.replace(orgId, toZoneMode),
+        zones.create(orgId, branchId, {
+          polygon: [
+            [41.2, 69.3],
+            [41.2, 69.32],
+            [41.22, 69.32],
+          ],
+        } as never),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const failed = results.find((r) => r.status === 'rejected');
+      expect((failed as PromiseRejectedResult).reason).toMatchObject({
+        code: 'zone_price_required',
+      });
+      const row = await prisma.delivery_settings.findUniqueOrThrow({
+        where: { organization_id: orgId },
+      });
+      const unpriced = await prisma.delivery_zone.count({
+        where: { branch_id: branchId, is_active: true, price: null },
+      });
+      expect(row.pricing_mode === 'zone' && unpriced > 0).toBe(false);
     }
   });
 

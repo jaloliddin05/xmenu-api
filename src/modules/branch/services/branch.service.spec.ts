@@ -2,13 +2,15 @@ import { BranchService, toBranchView } from './branch.service';
 
 describe('BranchService: delivery site revalidation', () => {
   const ORG = 'org-1';
-  const make = (owned = true, activeZones = 0) => {
+  const make = (owned = true, activeZones = 0, deliveryOn = false) => {
     const prisma: any = {
       branch: {
         create: jest.fn(async ({ data }) => ({ id: 'b-1', ...data })),
         update: jest.fn(async ({ where, data }) => ({ id: where.id, ...data })),
         delete: jest.fn(async () => ({})),
-        findFirst: jest.fn(async () => (owned ? { id: 'b-1' } : null)),
+        findFirst: jest.fn(async () =>
+          owned ? { id: 'b-1', delivery_enabled: deliveryOn } : null,
+        ),
       },
       customer_order: { count: jest.fn(async () => 0) },
       delivery_zone: { count: jest.fn(async () => activeZones) },
@@ -16,9 +18,15 @@ describe('BranchService: delivery site revalidation', () => {
       $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
     };
     const revalidate = { addRevalidationJob: jest.fn() };
+    const deliveryChanges = { changed: jest.fn() };
     return {
-      service: new BranchService(prisma, revalidate as any),
+      service: new BranchService(
+        prisma,
+        revalidate as any,
+        deliveryChanges as any,
+      ),
       revalidate,
+      deliveryChanges,
     };
   };
 
@@ -43,6 +51,19 @@ describe('BranchService: delivery site revalidation', () => {
     expect(prisma.branch.update.mock.calls[0][0].data.phone).toBeNull();
     await service.update(ORG, 'b-1', { title: 'B' } as any);
     expect(prisma.branch.update.mock.calls[1][0].data.phone).toBeUndefined();
+  });
+
+  it('the delivery change is announced only when the branch switch really flips', async () => {
+    const off = make(true, 1, false);
+    await off.service.update(ORG, 'b-1', { title: 'B' } as any);
+    await off.service.update(ORG, 'b-1', { deliveryEnabled: false } as any);
+    expect(off.deliveryChanges.changed).not.toHaveBeenCalled();
+    await off.service.update(ORG, 'b-1', { deliveryEnabled: true } as any);
+    expect(off.deliveryChanges.changed).toHaveBeenCalledWith(ORG);
+
+    const on = make(true, 1, true);
+    await on.service.update(ORG, 'b-1', { deliveryEnabled: false } as any);
+    expect(on.deliveryChanges.changed).toHaveBeenCalledTimes(1);
   });
 
   it('delivery is switched on only with an active zone (delivery_enabled_without_zone)', async () => {

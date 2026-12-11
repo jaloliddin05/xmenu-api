@@ -171,6 +171,10 @@ export class OrderService {
       tenant.defaultLanguage,
     );
 
+    // Promo codes are not there yet: the discount is 0. One value feeds the delivery thresholds (step 4), the
+    // totals and the minimum (step 7), so they always see the same items sum (docs/DELIVERY.md, section 5)
+    const discount = 0;
+
     // 4. Filial, manzil va yetkazish narxi
     let branchId: string;
     let addressSnapshot: Prisma.InputJsonValue | undefined;
@@ -195,7 +199,7 @@ export class OrderService {
       choice = await this.delivery.choose(
         organizationId,
         point,
-        itemsSum(subtotal),
+        itemsSum(subtotal, discount),
       );
       branchId = choice.branch.id;
       deliveryFee = choice.price.fee;
@@ -239,7 +243,7 @@ export class OrderService {
       });
     }
 
-    const totals = computeTotals(subtotal, deliveryFee);
+    const totals = computeTotals(subtotal, deliveryFee, discount);
 
     // 6. Qaytim: faqat naqd, jami summadan kam emas
     if (dto.cashChangeFrom != null) {

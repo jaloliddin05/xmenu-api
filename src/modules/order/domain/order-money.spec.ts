@@ -1,4 +1,10 @@
-import { computeTotals, hashOrderRequest, toSum } from './order-money';
+import {
+  computeTotals,
+  hashOrderRequest,
+  itemsSum,
+  toSum,
+} from './order-money';
+import { deliveryFee } from '../../delivery/domain/delivery-fee';
 
 describe('money', () => {
   it('totals', () => {
@@ -9,6 +15,33 @@ describe('money', () => {
       total: 113000,
     });
     expect(computeTotals(1000, 0, 5000).total).toBe(0); // never negative
+  });
+  it('the items sum is after the discount, and the free-delivery threshold follows it (docs/DELIVERY.md, 5)', () => {
+    expect(itemsSum(160000, 20000)).toBe(140000);
+    expect(itemsSum(1000, 5000)).toBe(0);
+    const zone = { price: 10000, minOrderSum: null, freeFromSum: 150000 };
+    const settings = {
+      pricingMode: 'zone' as const,
+      fixedPrice: 0,
+      basePrice: 0,
+      includedKm: 3,
+      perKmPrice: 0,
+      roundingStep: 1000,
+      distanceCoeffPermille: 1300,
+    };
+    // 160 000 before the discount is free; 140 000 after it is not
+    expect(
+      deliveryFee({ settings, zone, rawM: 1000, itemsSum: itemsSum(160000) })
+        .fee,
+    ).toBe(0);
+    expect(
+      deliveryFee({
+        settings,
+        zone,
+        rawM: 1000,
+        itemsSum: itemsSum(160000, 20000),
+      }).fee,
+    ).toBe(10000);
   });
   it('rounds fractional prices to whole sum', () => {
     expect(toSum(28000)).toBe(28000);

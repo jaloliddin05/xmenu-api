@@ -232,6 +232,12 @@ export class DeliveryZoneService {
   ): Promise<void> {
     try {
       await this.prisma.$transaction(async (tx) => {
+        // The venue row first, as DeliverySettingsService.replace does: the mode and the zone prices are
+        // checked against each other under one lock, then the branch row (the order is the same everywhere)
+        const venue = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM organization WHERE id = ${organizationId} FOR UPDATE`;
+        if (venue.length === 0)
+          throw new AppException('not_found', { message: 'Venue not found' });
         const locked = await tx.$queryRaw<{ delivery_enabled: boolean }[]>`
           SELECT delivery_enabled FROM branch
           WHERE id = ${branchId} AND organization_id = ${organizationId} FOR UPDATE`;

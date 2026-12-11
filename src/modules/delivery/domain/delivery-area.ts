@@ -6,8 +6,8 @@
 import type { FieldError } from 'src/infra/errors/app-exception';
 import type { DefaultRule } from 'src/modules/branch/domain/delivery-pricing';
 import {
+  inDeliveryArea,
   LatLng,
-  pointInRings,
   Ring,
   roundRing,
   selfIntersects,
@@ -42,8 +42,8 @@ export const COUNTRY_BOUNDS = {
   maxLng: 74.5,
 } as const;
 
-export const inArea = (area: DeliveryArea, [lat, lng]: LatLng): boolean =>
-  area.parts.some((rings) => pointInRings(lat, lng, rings));
+export const inArea = (area: DeliveryArea, point: LatLng): boolean =>
+  inDeliveryArea(area.parts, point);
 
 export interface AreaPartInput {
   source: AreaPartSource;

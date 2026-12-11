@@ -78,6 +78,13 @@ export function haversineM(a: LatLng, b: LatLng): number {
   return Math.round(2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h))));
 }
 
+/** The zone price in a mode that prices by zone: choosing a zone skips the ones without it, so null is a bug. */
+function zonePriceOf(zone: ZonePricing): number {
+  if (zone.price === null)
+    throw new Error('A zone without a price reached the delivery fee');
+  return zone.price;
+}
+
 /** Price of one delivery: venue settings, the zone the address fell into, the distance and the items sum. */
 export function deliveryFee(input: {
   settings: DeliveryPricing;
@@ -92,7 +99,10 @@ export function deliveryFee(input: {
     s.pricingMode === 'distance' || s.pricingMode === 'zone_distance';
   const extraM = byDistance ? Math.max(0, dM - s.includedKm * 1000) : 0;
   const extra = Math.floor((extraM * s.perKmPrice) / 1000);
-  const zonePrice = zone.price ?? 0;
+  const zonePrice =
+    s.pricingMode === 'zone' || s.pricingMode === 'zone_distance'
+      ? zonePriceOf(zone)
+      : 0;
   const base =
     s.pricingMode === 'fixed'
       ? s.fixedPrice

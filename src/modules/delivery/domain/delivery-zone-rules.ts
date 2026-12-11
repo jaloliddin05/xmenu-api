@@ -5,11 +5,12 @@
  */
 import type { FieldError } from 'src/infra/errors/app-exception';
 import { customRing, inCountry, STORED_DIGITS } from './delivery-area';
-import { inDeliveryArea } from './delivery-choice';
 import {
+  inDeliveryArea,
   LatLng,
   pointInRing,
   Ring,
+  ringsCross,
   ringsIntersect,
   roundRing,
   selfIntersects,
@@ -107,6 +108,14 @@ function overlap(a: Ring, b: Ring): boolean {
  * wins there, the owner may not mean it. A drawn zone with a point outside the venue delivery area: the part
  * outside is not served. No venue area at all: nothing is served.
  */
+/**
+ * A drawn zone goes beyond the venue area: a vertex is outside, or an edge crosses the boundary (a concave
+ * boundary can cut across a zone whose vertices are all inside).
+ */
+const leavesArea = (polygon: Ring, area: Ring[][]): boolean =>
+  polygon.some((p) => !inDeliveryArea(area, p)) ||
+  area.some((rings) => rings.some((ring) => ringsCross(polygon, ring)));
+
 export function zoneWarnings(
   zones: ZoneShape[],
   area: Ring[][] | null,
@@ -127,7 +136,7 @@ export function zoneWarnings(
         });
   if (area && area.length > 0)
     for (const z of drawn)
-      if (z.polygon.some((p) => !inDeliveryArea(area, p)))
+      if (leavesArea(z.polygon, area))
         warnings.push({ code: 'zone_outside_area', zoneId: z.id });
   return warnings;
 }

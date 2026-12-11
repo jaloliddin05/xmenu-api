@@ -85,15 +85,14 @@ describe('evaluateChecklist', () => {
     ).toEqual({ id: 'telegram_bot', status: 'not_required', hint: null });
   });
 
-  it('delivery pricing is todo when the channel is on and no branch delivers', () => {
+  it('a pickup-only venue with the channel on publishes without delivery pricing (docs/DELIVERY.md, 12.8)', () => {
     const facts = {
-      hasDeliveryArea: true,
-      branches: [{ ...BRANCH, deliveryEnabled: false }],
+      hasDeliveryArea: false,
+      unpricedZones: 0,
+      branches: [{ ...BRANCH, acceptsPickup: true, deliveryEnabled: false }],
     };
-    const pricing = item(facts, 'delivery_pricing');
-    expect(pricing.status).toBe('todo');
-    expect(pricing.hint).toMatch(/Включите доставку хотя бы в одном филиале/);
-    expect(isReady(evaluateChecklist({ ...READY, ...facts }))).toBe(false);
+    expect(item(facts, 'delivery_pricing').status).toBe('not_required');
+    expect(isReady(evaluateChecklist({ ...READY, ...facts }))).toBe(true);
   });
 
   it('delivery pricing is not required while the channel is off and no branch delivers', () => {
@@ -105,10 +104,10 @@ describe('evaluateChecklist', () => {
     expect(item(facts, 'delivery_pricing').status).toBe('not_required');
   });
 
-  it('no venue without a branch at all is told to enable delivery in a branch, the branch item leads', () => {
+  it('a venue without a branch at all is told to add one; there is nothing to price yet', () => {
     const facts = { branches: [] };
     expect(item(facts, 'branch').status).toBe('todo');
-    expect(item(facts, 'delivery_pricing').status).toBe('todo');
+    expect(item(facts, 'delivery_pricing').status).toBe('not_required');
   });
 
   it('a payment method at delivery is not required when no branch delivers (W13F-04)', () => {

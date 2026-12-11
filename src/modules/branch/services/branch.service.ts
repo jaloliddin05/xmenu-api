@@ -20,6 +20,7 @@ import {
   CreateHoursExceptionDto,
 } from '../dto/branch.dto';
 import { AppException } from 'src/infra/errors/app-exception';
+import { DeliveryChangeNotifier } from 'src/modules/delivery/services/delivery-change.notifier';
 
 const withSchedule = {
   working_hours: { orderBy: { weekday: 'asc' } },
@@ -73,6 +74,7 @@ export class BranchService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly revalidate: RevalidateService,
+    private readonly deliveryChanges: DeliveryChangeNotifier,
   ) {}
 
   /** Branch list, hours and open state are shown by the delivery site. */
@@ -161,7 +163,7 @@ export class BranchService {
   }
 
   async update(organizationId: string, id: string, dto: UpdateBranchDto) {
-    await this.requireOwn(organizationId, id);
+    const before = await this.requireOwn(organizationId, id);
     const branch = await this.prisma.$transaction(async (tx) => {
       if (dto.deliveryEnabled) {
         // Under the branch row lock the zone writes take too (DeliveryZoneService): the last active zone cannot
@@ -188,6 +190,12 @@ export class BranchService {
         },
       });
     });
+    // Delivery from the branch on or off changes what the guest sites offer (tenant cache, config, branches)
+    if (
+      dto.deliveryEnabled !== undefined &&
+      dto.deliveryEnabled !== before.delivery_enabled
+    )
+      await this.deliveryChanges.changed(organizationId);
     return this.changed(organizationId, branch);
   }
 
@@ -287,10 +295,11 @@ export class BranchService {
   private async requireOwn(organizationId: string, id: string) {
     const b = await this.prisma.branch.findFirst({
       where: { id, organization_id: organizationId },
-      select: { id: true },
+      select: { id: true, delivery_enabled: true },
     });
     if (!b)
       throw new AppException('not_found', { message: 'Branch not found' });
+    return b;
   }
 }
 

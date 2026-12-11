@@ -201,6 +201,21 @@ describe('chooseDelivery (docs/DELIVERY.md, section 4)', () => {
       expect(chooseDelivery(all, ADDRESS, AREA).zone.id).toBe('whole');
     });
 
+    it('a zone without a price does not serve in a mode priced by zone: the next one, else out_of_delivery_zone', () => {
+      const unpriced = zone('unpriced', NEAR, { position: 0, price: null });
+      const next = zone('next', NEAR, { position: 1 });
+      const both = [branch('a', [41.3, 69.24], [unpriced, next])];
+      expect(chooseDelivery(both, ADDRESS, AREA, true).zone.id).toBe('next');
+      const alone = [branch('a', [41.3, 69.24], [unpriced])];
+      expect(
+        errorOf(() => chooseDelivery(alone, ADDRESS, AREA, true)).code,
+      ).toBe('out_of_delivery_zone');
+      // Modes that do not price by zone do not need its price
+      expect(chooseDelivery(alone, ADDRESS, AREA, false).zone.id).toBe(
+        'unpriced',
+      );
+    });
+
     it('does not reach beyond the venue area', () => {
       const all = [branch('a', [41.3, 69.24], [zone('whole', null)])];
       expect(errorOf(() => chooseDelivery(all, [42.5, 69.25], AREA)).code).toBe(

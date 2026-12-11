@@ -24,7 +24,10 @@ import {
 } from '../dto/delivery-pricing.dto';
 import { DeliveryAreaService } from './delivery-area.service';
 import { DeliveryPricingService } from './delivery-pricing.service';
-import { DeliverySettingsService } from './delivery-settings.service';
+import {
+  DeliverySettingsService,
+  pricesByZone,
+} from './delivery-settings.service';
 import { DeliveryZoneService } from './delivery-zone.service';
 
 export interface DeliveryChoiceResult {
@@ -72,6 +75,7 @@ export class DeliveryQuoteService {
       all.map((c) => ({ ...c, zones: zones.get(c.branch.id) ?? [] })),
       address,
       area,
+      pricesByZone(settings.pricingMode),
     );
     const { id, title, address: branchAddress } = candidate.branch;
     return {

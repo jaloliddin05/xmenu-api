@@ -14,7 +14,7 @@ import { AppException } from 'src/infra/errors/app-exception';
 import type { OpenState } from 'src/modules/branch/domain/branch-hours';
 import { throwClosed } from 'src/modules/order/domain/branch-choice';
 import { haversineM } from './delivery-fee';
-import { LatLng, pointInRings, Ring } from './geometry';
+import { inDeliveryArea, LatLng, pointInRings, Ring } from './geometry';
 
 export interface ZoneCandidate {
   id: string;
@@ -50,13 +50,24 @@ export interface DeliveryChoice<B> {
   rawM: number;
 }
 
-/** The zone of one branch that contains the point, or null: active zones only, the lowest position wins. */
+/**
+ * A zone that takes orders: active and, while the mode prices by zone, with a price (a zone without one serves
+ * nothing, it is skipped like an inactive one: never a free delivery).
+ */
+const serves = (z: ZoneCandidate, zonePriced: boolean) =>
+  z.isActive && !(zonePriced && z.price === null);
+
+/**
+ * The zone of one branch that contains the point, or null: serving zones only, the lowest position wins.
+ * @param zonePriced the venue mode prices by zone (zone, zone_distance)
+ */
 export function zoneFor(
   zones: ZoneCandidate[],
   [lat, lng]: LatLng,
+  zonePriced = false,
 ): ZoneCandidate | null {
   const containing = zones
-    .filter((z) => z.isActive)
+    .filter((z) => serves(z, zonePriced))
     .filter((z) => z.polygon === null || pointInRings(lat, lng, [z.polygon]))
     .sort((a, b) => a.position - b.position || compareIds(a.id, b.id));
   return containing[0] ?? null;
@@ -64,17 +75,15 @@ export function zoneFor(
 
 const compareIds = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** The address is inside the venue delivery area: inside at least one part. */
-export const inDeliveryArea = (parts: Ring[][], [lat, lng]: LatLng): boolean =>
-  parts.some((rings) => pointInRings(lat, lng, rings));
-
 /**
  * @param area rings of every part of the venue delivery area; null when the venue has none
+ * @param zonePriced the venue mode prices by zone (zone, zone_distance): a zone without a price does not serve
  */
 export function chooseDelivery<B>(
   all: DeliveryBranchCandidate<B>[],
   address: LatLng | null,
   area: Ring[][] | null,
+  zonePriced = false,
 ): DeliveryChoice<B> {
   if (!area || area.length === 0)
     throw new AppException('delivery_not_configured', {
@@ -94,7 +103,7 @@ export function chooseDelivery<B>(
     });
 
   const covering = delivering.flatMap((candidate) => {
-    const zone = zoneFor(candidate.zones, address);
+    const zone = zoneFor(candidate.zones, address, zonePriced);
     return zone ? [{ candidate, zone }] : [];
   });
   if (covering.length === 0)

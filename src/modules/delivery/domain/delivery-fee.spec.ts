@@ -156,6 +156,15 @@ describe('deliveryFee: edge cases (docs/DELIVERY.md, section 10 p. 1)', () => {
   });
 });
 
+describe('a zone without a price', () => {
+  it('is a program error in the modes priced by zone, never a price of 0', () => {
+    const unpriced = { ...ZONE, price: null };
+    expect(() => fee('zone', 1000, 100000, {}, unpriced)).toThrow();
+    expect(() => fee('zone_distance', 1000, 100000, {}, unpriced)).toThrow();
+    expect(fee('distance', 1000, 100000, {}, unpriced).fee).toBe(8000);
+  });
+});
+
 describe('haversineM', () => {
   it('whole metres, about 111 km per degree of latitude', () => {
     const d = haversineM([41, 69], [42, 69]);

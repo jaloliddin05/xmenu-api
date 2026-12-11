@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { delivery_settings } from '@prisma/client';
 import { AppException } from 'src/infra/errors/app-exception';
+import { fieldError } from 'src/infra/validators/validation-errors';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import {
   DeliveryFee,
@@ -124,6 +125,13 @@ export class DeliverySettingsService {
     dto: DeliveryFeeCheckDto,
   ): Promise<DeliveryFee> {
     const settings = dto.settings ?? (await this.get(organizationId));
+    // A zone price is a required input of these modes: the calculator never turns a missing one into 0
+    if (pricesByZone(settings.pricingMode) && dto.zone?.price == null)
+      throw fieldError(
+        'zone.price',
+        'required',
+        'The zone price is required in this mode',
+      );
     return deliveryFee({
       settings,
       zone: {

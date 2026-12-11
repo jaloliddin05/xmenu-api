@@ -9,6 +9,7 @@ import type { Request } from 'express';
 import { Observable, tap } from 'rxjs';
 import { PUBLIC_KEY } from 'src/modules/auth/decorators/public.decorator';
 import { LiveEventBus } from './live-event-bus';
+import { LIVE_READ_ONLY_KEY } from './live-read-only.decorator';
 import {
   MUTATING_METHODS,
   PUBLIC_RESOURCES,
@@ -45,6 +46,11 @@ export class LiveMutationInterceptor implements NestInterceptor {
       ctx.getClass(),
     ]);
     if (isPublic) return next.handle();
+    const readOnly = this.reflector.getAllAndOverride<boolean>(
+      LIVE_READ_ONLY_KEY,
+      [ctx.getHandler(), ctx.getClass()],
+    );
+    if (readOnly) return next.handle();
     return next.handle().pipe(
       tap(() => {
         const orgId = req.user?.organization?.id;

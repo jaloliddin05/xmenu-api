@@ -31,6 +31,7 @@ import {
   DeliverySettingsDto,
   DeliverySettingsViewDto,
 } from '../dto/delivery-settings.dto';
+import { LiveReadOnly } from 'src/modules/live/live-read-only.decorator';
 import { DeliverySettingsService } from '../services/delivery-settings.service';
 
 /** Owner (dashboard): the delivery pricing of the venue and the price calculator (docs/DELIVERY.md, 2-3, 9). */
@@ -90,6 +91,7 @@ export class DeliverySettingsController {
 
   @StaffAccess('venue', { orgParam: 'id' })
   @Post(':id/delivery-settings/check')
+  @LiveReadOnly()
   @HttpCode(200)
   @ApiOperation({
     summary:

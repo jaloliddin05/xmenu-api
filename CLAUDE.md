@@ -204,7 +204,7 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   упрощается один раз, допуск на ней меньший из двух; дыры UZ-TO — сами кольца UZ-TK); по отдельности области не
   упрощаются (щели и наложения).
 - Чеклист `delivery_pricing` (`organization/domain/publication.ts`): граница задана и в режимах с ценой зоны у каждой
-  активной зоны есть цена (`unpricedActiveZones`); при включённом канале доставки и без доставляющего филиала `todo`, `not_required` только при выключенном канале.
+  активной зоны есть цена (`unpricedActiveZones`); `not_required`, если ни у одного активного филиала доставка не включена (заведение только с самовывозом публикуется без пункта).
 - Устарело (волна 19, удаляется в 23E отдельной миграцией): `branch_delivery_zone`, `branch_delivery_distance`,
   `GET/PUT /branch/:id/delivery-pricing` и `…/check` (`DeliveryPricingService`, `branchRateFor`,
   `branch/domain/delivery-pricing.ts`, уже на `pointInRings`), `map.deliveryZones` в `/tenant/config`.

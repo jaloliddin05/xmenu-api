@@ -127,6 +127,38 @@ describe('zoneWarnings', () => {
     ]);
   });
 
+  it('a concave boundary cutting across a zone whose vertices are all inside', () => {
+    // A U: two arms (lng 69.0-69.1 and 69.2-69.3) joined by a base (lat 41.0-41.1); the notch between is outside
+    const U: Ring[][] = [
+      [
+        [
+          [41.0, 69.0],
+          [41.0, 69.3],
+          [41.3, 69.3],
+          [41.3, 69.2],
+          [41.1, 69.2],
+          [41.1, 69.1],
+          [41.3, 69.1],
+          [41.3, 69.0],
+        ],
+      ],
+    ];
+    const across: Ring = [
+      [41.2, 69.05],
+      [41.2, 69.25],
+      [41.25, 69.25],
+      [41.25, 69.05],
+    ];
+    expect(zoneWarnings([z('across', across)], U)).toEqual([
+      { code: 'zone_outside_area', zoneId: 'across' },
+    ]);
+    // Inside the base: no warning, and a zone along the whole boundary only touches it
+    expect(zoneWarnings([z('base', square(41.01, 69.01, 0.08))], U)).toEqual(
+      [],
+    );
+    expect(zoneWarnings([z('same', AREA[0][0])], AREA)).toEqual([]);
+  });
+
   it('no venue area: nothing is served', () => {
     expect(zoneWarnings([z('whole', null)], null)).toEqual([
       { code: 'no_delivery_area' },

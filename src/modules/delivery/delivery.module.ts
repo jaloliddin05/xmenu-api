@@ -13,7 +13,6 @@ import { DeliverySettingsController } from './controllers/delivery-settings.cont
 import { DeliveryZoneController } from './controllers/delivery-zone.controller';
 import { RegionCatalog } from './regions/region-catalog';
 import { DeliveryAreaService } from './services/delivery-area.service';
-import { DeliveryChangeNotifier } from './services/delivery-change.notifier';
 import { DeliveryPricingService } from './services/delivery-pricing.service';
 import { DeliveryQuoteService } from './services/delivery-quote.service';
 import { DeliverySettingsService } from './services/delivery-settings.service';
@@ -48,7 +47,6 @@ import { DeliveryZoneService } from './services/delivery-zone.service';
     DeliveryAreaService,
     DeliverySettingsService,
     DeliveryZoneService,
-    DeliveryChangeNotifier,
     RegionCatalog,
   ],
   exports: [DeliveryPricingService, DeliveryQuoteService, DeliveryAreaService],
