@@ -7,7 +7,7 @@ import { STEP_UP_HEADER, StepUpTokenService } from './step-up-token.service';
 
 /**
  * Global, after AccessTokenUserGuard and StaffAccessGuard (main.ts, createHttpApp): a route marked @StepUp passes only
- * with a step-up token of the same user and the same login. Other routes are not touched.
+ * with a step-up token of the same user, the same login and the route's own action. Other routes are not touched.
  */
 @Injectable()
 export class StepUpGuard implements CanActivate {
@@ -29,6 +29,7 @@ export class StepUpGuard implements CanActivate {
       req.headers[STEP_UP_HEADER],
       req.user?.id ?? '',
       req.user?.sid ?? '',
+      action,
     );
     return true;
   }

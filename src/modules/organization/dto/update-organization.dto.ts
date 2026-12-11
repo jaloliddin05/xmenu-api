@@ -6,10 +6,8 @@ import {
   Length,
   IsUUID,
   IsArray,
-  ValidateBy,
   ValidateNested,
 } from 'class-validator';
-import { isValidSlug, SLUG_RULE } from '../domain/slug';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -46,21 +44,6 @@ class UpdateOrganizationDto {
   @Transform(trim)
   @Length(2, 100)
   readonly name?: string;
-
-  @ApiProperty({
-    description: `Public slug: ${SLUG_RULE}. Taken by another venue: 409 slug_taken`,
-    example: 'cafe-example',
-    required: false,
-  })
-  @IsOptional()
-  @ValidateBy({
-    name: 'isSlug',
-    validator: {
-      validate: isValidSlug,
-      defaultMessage: () => `slug: ${SLUG_RULE}`,
-    },
-  })
-  readonly slug?: string;
 
   @ApiProperty({
     description: `logo`,

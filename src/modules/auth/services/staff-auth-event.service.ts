@@ -22,6 +22,8 @@ export type StaffAuthEventType =
   | 'staff_session_revoked'
   | 'staff_sessions_revoked_all'
   | 'staff_invited'
+  // Invitation of a phone that already has an account or another venue's invitation: nothing created, same answer
+  | 'staff_invite_refused'
   | 'staff_invite_code_requested'
   | 'staff_invite_accepted'
   | 'staff_disabled'

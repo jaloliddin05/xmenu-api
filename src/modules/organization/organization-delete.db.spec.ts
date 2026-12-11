@@ -30,6 +30,7 @@ describeDb(
     let prisma: PrismaClient;
     let service: OrganizationService;
     const unschedule = jest.fn(async () => undefined);
+    const deny = jest.fn(async (_sids: string[]) => undefined);
 
     beforeAll(() => {
       prisma = new PrismaClient({ datasourceUrl: url });
@@ -40,12 +41,16 @@ describeDb(
         { invalidate: jest.fn() } as any,
         {} as any,
         { unschedule } as any,
+        { deny } as any,
       );
     });
     afterAll(async () => {
       await prisma.$disconnect();
     });
-    beforeEach(() => unschedule.mockClear());
+    beforeEach(() => {
+      unschedule.mockClear();
+      deny.mockClear();
+    });
 
     async function seed(orderStatus: 'completed' | 'pending_acceptance') {
       const org = await prisma.organization.create({
@@ -365,7 +370,32 @@ describeDb(
           pos_order: { create: { integration_id: pos.id } },
         },
       });
-      // A staff browser subscribed to the venue's order notifications (the user itself outlives the venue)
+      // An operator with an account and a login: the account goes with the venue (no other membership)
+      const familyId = randomUUID();
+      const operator = await prisma.user.create({
+        data: {
+          phone: `+99894${digits()}`,
+          isActive: true,
+          membership: {
+            create: {
+              organization_id: orgId,
+              role: 'operator',
+              status: 'active',
+              phone: `+99894${digits()}`,
+              first_name: 'Op',
+            },
+          },
+          sessions: {
+            create: {
+              family_id: familyId,
+              family_started_at: new Date(),
+              token_hash: randomBytes(32),
+              expires_at: new Date(Date.now() + 3600_000),
+            },
+          },
+        },
+      });
+      // A staff browser subscribed to the venue's order notifications (a user of no venue outlives it)
       const staffUser = await prisma.user.create({
         data: { phone: `+99893${digits()}`, isActive: true },
       });
@@ -392,6 +422,7 @@ describeDb(
       return {
         orgId,
         posId: pos.id,
+        staff: { operatorId: operator.id, familyId, otherUserId: staffUser.id },
         ids: {
           branchId: branch.id,
           productId: product.id,
@@ -533,7 +564,7 @@ describeDb(
     }
 
     it('a venue with every kind of child row and a finished order is deleted completely', async () => {
-      const { orgId, posId, ids } = await seed('completed');
+      const { orgId, posId, ids, staff } = await seed('completed');
       const before = await rows(orgId, ids);
       for (const [table, n] of Object.entries(before))
         expect([table, n > 0]).toEqual([table, true]);
@@ -544,10 +575,24 @@ describeDb(
       for (const [table, n] of Object.entries(after))
         expect([table, n]).toEqual([table, 0]);
       expect(unschedule).toHaveBeenCalledWith(posId);
+
+      // The venue's staff account and its login are gone, the login is denied at once; a user of no venue stays
+      expect(await prisma.user.count({ where: { id: staff.operatorId } })).toBe(
+        0,
+      );
+      expect(
+        await prisma.staff_session.count({
+          where: { family_id: staff.familyId },
+        }),
+      ).toBe(0);
+      expect(deny).toHaveBeenCalledWith([staff.familyId]);
+      expect(
+        await prisma.user.count({ where: { id: staff.otherUserId } }),
+      ).toBe(1);
     });
 
     it('a venue with an unfinished order is refused with has_active_orders and keeps every row and its iiko schedule', async () => {
-      const { orgId, ids } = await seed('pending_acceptance');
+      const { orgId, ids, staff } = await seed('pending_acceptance');
       const before = await rows(orgId, ids);
 
       const err = await service.delete(orgId, orgId).catch((e: unknown) => e);
@@ -557,6 +602,10 @@ describeDb(
       expect((err as AppException).details).toEqual({ activeOrders: 1 });
       expect(await rows(orgId, ids)).toEqual(before);
       expect(unschedule).not.toHaveBeenCalled();
+      expect(await prisma.user.count({ where: { id: staff.operatorId } })).toBe(
+        1,
+      );
+      expect(deny).not.toHaveBeenCalled();
 
       // Clean up: finish the order, then the delete goes through
       await prisma.customer_order.update({

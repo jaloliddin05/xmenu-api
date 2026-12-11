@@ -180,16 +180,20 @@ production `/docs` открыт только при `SWAGGER_ENABLED=true`, по
 
 ### 11. `POST /auth/step-up` → 200 (нужен access-токен): повторное подтверждение
 
-Критичные действия владельца требуют свежего ввода пароля. `{ "password": "..." }` → `{ "stepUpToken", "expiresIn": 300 }`.
-Токен отправляется заголовком `X-Step-Up-Token` вместе с обычным `Authorization`; он привязан к пользователю и к
-текущему входу (`sid`), действует 5 минут и в эти 5 минут принимается сколько угодно раз. Подпись HS256 отдельным
+Критичные действия владельца требуют свежего ввода пароля. `{ "password": "...", "action": "organization_deleted" }` →
+`{ "stepUpToken", "expiresIn": 300 }`. `action`: одно из действий таблицы ниже (обычно `details.action` из ответа
+`403 step_up_required`), иначе `400 validation_error` с полем `action`. Токен отправляется заголовком `X-Step-Up-Token`
+вместе с обычным `Authorization`; он привязан к пользователю, к текущему входу (`sid`) и к этому действию (`act`),
+действует 5 минут и в эти 5 минут принимается для этого действия сколько угодно раз. Подтверждение одного действия
+другое не открывает: токен «удалить аккаунт» на удаление заведения не годится. Подпись HS256 отдельным
 секретом `STAFF_STEP_UP_SECRET`, `aud` `xmenu:step-up`: access-токен и токен клиента вместо него не принимаются.
 
 - Неверный пароль: `400 wrong_password`, событие `staff_step_up_failed`. Не больше 5 неверных паролей за 15 минут на
   пользователя, дальше `429 rate_limited` с `retryAfter` (и для верного пароля, пока окно не кончится). Верный пароль
   попытку не тратит. Блокировку входа по телефону step-up не трогает. Успех: событие `staff_step_up`.
-- Маршрут с пометкой `step-up` в матрице без заголовка, с неверным, просроченным токеном или токеном другого входа
-  или пользователя: `403 step_up_required`, до обработчика запрос не доходит. Проверка идёт после права: оператору
+- Маршрут с пометкой `step-up` в матрице без заголовка, с неверным, просроченным токеном или токеном другого входа,
+  пользователя или действия: `403 step_up_required` с `details.action` (какое действие подтвердить), до обработчика
+  запрос не доходит. Проверка идёт после права: оператору
   такие маршруты по-прежнему `403 forbidden`, чужое заведение `404`.
 - Защищены (`@StepUp`, `src/modules/auth/step-up/step-up.decorator.ts`; тест сверяет список):
 
@@ -203,6 +207,14 @@ production `/docs` открыт только при `SWAGGER_ENABLED=true`, по
   | `DELETE /integrations/iiko` | `staff_iiko_disconnected` |
   | `DELETE /organization/{id}` | `staff_organization_deleted` |
   | `DELETE /user/{id}` | `staff_account_deleted` |
+  | `POST /order/{id}/refund/manual` | `staff_refund_marked_manual` |
+  | `POST /organization/{id}/staff` | `staff_operator_invited` |
+  | `POST /organization/{id}/staff/{memberId}/disable` | `staff_operator_revoked` |
+  | `POST /organization/{id}/domains` | `staff_domain_added` |
+  | `POST /organization/{id}/domains/{domainId}/verify` | `staff_domain_verified` |
+  | `PUT /organization/{id}/slug` | `staff_slug_changed` |
+
+  `action` в `POST /auth/step-up` равен событию без префикса `staff_` (`operator_invited`, `slug_changed`…).
 
 - После успешного ответа: строка в `staff_auth_event` (`meta: { action, provider? }`, значений ключей и токенов нет) и
   SMS владельцу нет (DevSMS шлёт только коды). Неуспешное действие не записывается. Списка этих событий в API нет
@@ -296,11 +308,15 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 
 ### Приглашение оператора
 
-1. Владелец: `POST /organization/{id}/staff` `{ "phone": "+998901234567", "first_name": "Dilshod", "last_name"?: "…" }`
-   → `201` строка сотрудника. Приглашение действует 72 часа; повторное приглашение того же номера своим заведением
-   (открытого, истёкшего или отменённого) продлевает его. Ничего не отправляется: владелец сам говорит оператору
-   открыть дашборд. Номер с аккаунтом (любой сотрудник, в том числе отключённый) или с открытым приглашением другого
-   заведения → `409 phone_taken`. Лимит: 20 приглашений в час на заведение (`429 rate_limited`).
+1. Владелец (step-up `operator_invited`): `POST /organization/{id}/staff`
+   `{ "phone": "+998901234567", "first_name": "Dilshod", "last_name"?: "…" }` → `202` без тела, после ответа список
+   перечитывается. Приглашение действует 24 часа; повторное приглашение того же номера своим заведением (открытого,
+   истёкшего или отменённого) продлевает его. Ничего не отправляется: владелец сам говорит оператору открыть дашборд.
+   Ответ одинаков для любого номера: номер с аккаунтом (любой сотрудник, в том числе отключённый и сам владелец) или с
+   открытым приглашением другого заведения приглашения не получает, в списке его нет, код по нему не уходит (событие
+   `staff_invite_refused`). Лимиты: не больше 10 открытых приглашений на заведение (`429 too_many_invitations`,
+   проверяется до номера; повторное приглашение уже открытого не считается новым) и 20 приглашений в час
+   (`429 rate_limited`).
 2. Оператор: `POST /auth/invitation/code` `{ "phone" }` → `200 { resendAfter, codeLength, expiresIn }`. Ответ, лимиты и
    время одинаковы для любого номера (как `password/forgot`): код уходит по SMS, только если у номера есть открытое
    приглашение и нет аккаунта. Лимиты отправки те же, что у регистрации (на номер и цель `invite`).
@@ -314,10 +330,10 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 - `GET /organization/{id}/staff` → список: владелец первым, затем операторы по дате добавления.
   `{ id, role, status, phone, firstName, lastName, invitedAt, inviteExpiresAt, activatedAt, disabledAt }`;
   `status`: `invited` (ждёт оператора), `expired` (срок вышел, пригласите снова), `active`, `disabled`.
-- `POST /organization/{id}/staff/{memberId}/disable` → `204`. Оператор отключается: аккаунт выключен, все его входы
+- `POST /organization/{id}/staff/{memberId}/disable` (step-up `operator_revoked`) → `204`. Оператор отключается: аккаунт выключен, все его входы
   завершаются сразу, вход и восстановление пароля отвечают как для неизвестного номера. Приглашение отменяется.
   Повтор ничего не меняет (`204`). Владельца отключить нельзя: `403 forbidden`. Чужой `memberId` → `404`.
-  Включения обратно нет: номер отключённого оператора занят (`409 phone_taken` при новом приглашении).
+  Включения обратно нет: номер отключённого оператора занят (новое приглашение его молча не создаёт).
 
 ### Матрица маршрутов
 
@@ -419,16 +435,17 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | PUT | `/organization/{id}/delivery-settings` | `venue` | `id` |  | ✓ | — |
 | POST | `/organization/{id}/delivery-settings/check` | `venue` | `id` |  | ✓ | — |
 | GET | `/organization/{id}/domains` | `venue` | `id` |  | ✓ | — |
-| POST | `/organization/{id}/domains` | `venue` | `id` |  | ✓ | — |
+| POST | `/organization/{id}/domains` | `venue` | `id` | step-up | ✓ | — |
 | DELETE | `/organization/{id}/domains/{domainId}` | `venue` | `id` |  | ✓ | — |
-| POST | `/organization/{id}/domains/{domainId}/verify` | `venue` | `id` |  | ✓ | — |
+| POST | `/organization/{id}/domains/{domainId}/verify` | `venue` | `id` | step-up | ✓ | — |
 | GET | `/organization/{id}/publication` | `venue` | `id` |  | ✓ | — |
 | POST | `/organization/{id}/publish` | `venue` | `id` |  | ✓ | — |
 | GET | `/organization/{id}/settings` | `venue` | `id` |  | ✓ | — |
 | PUT | `/organization/{id}/settings` | `venue` | `id` |  | ✓ | — |
+| PUT | `/organization/{id}/slug` | `venue` | `id` | step-up | ✓ | — |
 | GET | `/organization/{id}/staff` | `staff` | `id` |  | ✓ | — |
-| POST | `/organization/{id}/staff` | `staff` | `id` |  | ✓ | — |
-| POST | `/organization/{id}/staff/{memberId}/disable` | `staff` | `id` |  | ✓ | — |
+| POST | `/organization/{id}/staff` | `staff` | `id` | step-up | ✓ | — |
+| POST | `/organization/{id}/staff/{memberId}/disable` | `staff` | `id` | step-up | ✓ | — |
 | POST | `/organization/{id}/unpublish` | `venue` | `id` |  | ✓ | — |
 | POST | `/organization/check-slug` | `venue` |  |  | ✓ | — |
 | GET | `/payment-provider` | `venue` |  |  | ✓ | — |
@@ -1207,7 +1224,9 @@ data: {"reason":"token_expired"}
 
 `DELETE /organization/:id` (step-up) удаляет заведение жёстко, каскадом по внешним ключам: вместе с переводами, меню,
 гостями, адресами, заказами и их составом и платежами, филиалами, курьерами, доменами, ботом, платёжными ключами и
-интеграцией iiko (её расписания снимаются). Есть незавершённые заказы (любой нефинальный статус, включая
+интеграцией iiko (её расписания снимаются). В той же транзакции удаляются аккаунты сотрудников заведения (владелец и
+операторы), у которых не осталось другого заведения: их входы завершаются сразу (access-токены перестают работать,
+потоки событий закрываются), номер свободен для новой регистрации. Есть незавершённые заказы (любой нефинальный статус, включая
 `awaiting_payment` и `payment_failed`) → `409 has_active_orders`, `details.activeOrders`, ничего не удаляется.
 Удалённое остаётся в бэкапах до 5 недель.
 
@@ -1284,7 +1303,7 @@ data: {"reason":"token_expired"}
   шаблона кнопка не ставится (`{ status: "skipped", code: "platform_misconfigured", feature: "delivery_link" }`),
   остальное применяется.
 - Кнопка перенастраивается сама, в фоне и без влияния на ответ: подключение бота, смена режима
-  (`PUT /organization/:id/channels`), смена slug (`PUT /organization/:id`), подтверждение и удаление подтверждённого
+  (`PUT /organization/:id/channels`), смена slug (`PUT /organization/:id/slug`), подтверждение и удаление подтверждённого
   домена. Каждый раз отправляется полное нужное состояние (повтор безвреден); ошибки Telegram только в лог и в
   `lastSync`. Правка названия, описания или языков заведения профиль бота сама не меняет: применить вручную
   (`PUT .../profile` или `sync`).
@@ -1822,8 +1841,8 @@ miniapp_required` / `miniapp_init_data_invalid`, «Mini App и режимы до
 | Запрос | Ответ |
 |---|---|
 | `GET /organization/:id/domains` | `200 { platformHost, primaryDomain, limit, items: [домен] }` |
-| `POST /organization/:id/domains { host }` | `201` домен (`pending`; при `DOMAIN_VERIFY_SKIP=true` сразу `verified`) |
-| `POST /organization/:id/domains/:domainId/verify` | `200` домен; уже подтверждённый отвечает как есть, без проверки |
+| `POST /organization/:id/domains { host }` (step-up `domain_added`) | `201` домен (`pending`; при `DOMAIN_VERIFY_SKIP=true` сразу `verified`) |
+| `POST /organization/:id/domains/:domainId/verify` (step-up `domain_verified`) | `200` домен; уже подтверждённый отвечает как есть, без проверки |
 | `DELETE /organization/:id/domains/:domainId` | `204` |
 
 ```json
@@ -2132,14 +2151,19 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 права»). Любой id чужой организации (в пути или в теле: `category_id`,
 `product_id`, `additional_product_group_id`, id переводов, `organizationId`...) отвечает `404`, как несуществующий.
 
-- `/user/:id`: только свой id. Пароль меняется через `POST /auth/password/change` (8–72 символа).
+- `/user/:id`: только свой id. Пароль меняется через `POST /auth/password/change` (8–72 символа). `DELETE /user/:id`
+  (step-up `account_deleted`) владельцу заведения отвечает `409 owner_has_organization`: сначала удаляется заведение
+  (`DELETE /organization/:id`), аккаунт уходит вместе с ним.
 - `/organization/:id` (GET, PUT, DELETE) и `/organization/:id/settings`: только своя. `PUT` и `DELETE` сбрасывают
   кэш заведения (имя, slug) в своём процессе.
 - `name` (регистрация, создание и `PUT /organization/:id`): после обрезки пробелов 2–100 символов, иначе
   `400 validation_error` с полем `name`. Ранее сохранённые пустые названия читаются без ошибок (чеклист: `venue_name` = `todo`).
-- `slug` в `PUT /organization/:id` и `POST /organization/check-slug`: 3–63 символа `a-z`, `0-9` и одиночные
+- Slug меняется только `PUT /organization/:id/slug` `{ "slug" }` (step-up `slug_changed`) → `200 { slug }`; тот же slug
+  ничего не меняет. `PUT /organization/:id` поле `slug` не принимает (`400 validation_error`, неизвестное поле). После
+  смены ревалидируются страницы старого и нового адреса, кнопка меню бота перенастраивается.
+- `slug` в `PUT /organization/:id/slug` и `POST /organization/check-slug`: 3–63 символа `a-z`, `0-9` и одиночные
   дефисы между словами, не похож на UUID и не из зарезервированных имён (`www`, `api`, `app`, `qr`, `order`,
-  `dashboard`, `admin`, `staging` и др.: slug становится поддоменом `{slug}.xmenu.uz`); иначе `400 invalid_slug`. Занят другим заведением → `409 slug_taken`.
+  `dashboard`, `admin`, `staging` и др.: slug становится поддоменом `{slug}.xmenu.uz`); иначе `400 invalid_slug` (`check-slug`) или `400 validation_error` с полем `slug` (смена). Занят другим заведением → `409 slug_taken`.
 - `/category/for-select/:organizationId`: только свой id. В `POST /category` (`organization_id`) и
   `PATCH /category/index` (`organizationId`) эти поля необязательны и должны совпадать со своей организацией.
 - `POST /additional-product/group`: `product_id` необязателен (группа создаётся до блюда и привязывается через

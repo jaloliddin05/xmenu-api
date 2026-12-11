@@ -14,7 +14,12 @@ import {
 } from '@nestjs/common';
 import { UserService } from './user.service';
 import { UpdateUserDto } from './dto';
-import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiConsumes,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   MulterStorage,
@@ -71,7 +76,12 @@ export class UserController {
   @StaffAccess('venue')
   @StepUp('account_deleted')
   @Delete(':id')
-  @ApiOperation({ summary: 'Method: delete' })
+  @ApiOperation({
+    summary: 'Delete your staff account',
+    description:
+      'The owner of a venue cannot: 409 owner_has_organization (delete the venue first; that deletes the account too).',
+  })
+  @ApiResponse({ status: 409, description: 'owner_has_organization' })
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id') id: string, @Req() req: StaffRequest) {
     return this.userService.delete(assertSelf(req, id));

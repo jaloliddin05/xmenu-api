@@ -74,11 +74,25 @@ describe('OrganizationService.create', () => {
 });
 
 describe('OrganizationService.delete', () => {
-  function setup(activeOrders: number, integration: { id: string } | null) {
+  function setup(
+    activeOrders: number,
+    integration: { id: string } | null,
+    orphans: { id: string; sessions: { family_id: string }[] }[] = [],
+  ) {
     const tx = {
       $queryRaw: jest.fn(async () => [{ id: 'org-1' }]),
       customer_order: { count: jest.fn(async () => activeOrders) },
       organization: { delete: jest.fn(async () => ({ id: 'org-1' })) },
+      organization_member: {
+        findMany: jest.fn(async () => [
+          { user_id: 'owner-1' },
+          { user_id: 'operator-1' },
+        ]),
+      },
+      user: {
+        findMany: jest.fn(async () => orphans),
+        deleteMany: jest.fn(async () => ({ count: orphans.length })),
+      },
     };
     const db = {
       pos_integration: { findUnique: jest.fn(async () => integration) },
@@ -87,6 +101,7 @@ describe('OrganizationService.delete', () => {
     const tenants = { invalidate: jest.fn() };
     const posSync = { unschedule: jest.fn(async () => undefined) };
     const live = { closeOrg: jest.fn(async () => undefined) };
+    const sids = { deny: jest.fn(async () => undefined) };
     const service = new OrganizationService(
       db as any,
       {} as any,
@@ -94,9 +109,10 @@ describe('OrganizationService.delete', () => {
       tenants as any,
       {} as any,
       posSync as any,
+      sids as any,
       live as any,
     );
-    return { tx, tenants, posSync, live, service };
+    return { tx, tenants, posSync, live, sids, service };
   }
 
   it('refuses with has_active_orders while an order is unfinished and keeps the iiko schedule', async () => {
@@ -122,6 +138,7 @@ describe('OrganizationService.delete', () => {
       },
     });
     expect(tx.organization.delete).not.toHaveBeenCalled();
+    expect(tx.user.deleteMany).not.toHaveBeenCalled();
     expect(tenants.invalidate).not.toHaveBeenCalled();
     expect(posSync.unschedule).not.toHaveBeenCalled();
     expect(live.closeOrg).not.toHaveBeenCalled();
@@ -150,6 +167,45 @@ describe('OrganizationService.delete', () => {
     await service.delete('org-1', 'org-1');
 
     expect(live.closeOrg).toHaveBeenCalledWith('org-1');
+  });
+
+  it('deletes the staff accounts left without a venue and ends their logins after the commit', async () => {
+    const { tx, sids, service } = setup(0, null, [
+      { id: 'owner-1', sessions: [{ family_id: 's1' }, { family_id: 's2' }] },
+      { id: 'operator-1', sessions: [{ family_id: 's3' }] },
+    ]);
+    tx.user.deleteMany.mockImplementation(async () => {
+      expect(tx.organization.delete).toHaveBeenCalled();
+      expect(sids.deny).not.toHaveBeenCalled();
+      return { count: 2 };
+    });
+
+    await service.delete('org-1', 'org-1');
+
+    // Only members with an account, and only those with no membership left once the venue is gone
+    expect(tx.organization_member.findMany).toHaveBeenCalledWith({
+      where: { organization_id: 'org-1', user_id: { not: null } },
+      select: { user_id: true },
+    });
+    expect(tx.user.findMany.mock.calls[0][0].where).toEqual({
+      id: { in: ['owner-1', 'operator-1'] },
+      membership: null,
+    });
+    expect(tx.user.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['owner-1', 'operator-1'] } },
+    });
+    expect(sids.deny).toHaveBeenCalledWith(['s1', 's2', 's3']);
+  });
+
+  it('a refused delete keeps the staff accounts and their logins', async () => {
+    const { tx, sids, service } = setup(1, null, [
+      { id: 'owner-1', sessions: [{ family_id: 's1' }] },
+    ]);
+    await expect(service.delete('org-1', 'org-1')).rejects.toMatchObject({
+      code: 'has_active_orders',
+    });
+    expect(tx.user.deleteMany).not.toHaveBeenCalled();
+    expect(sids.deny).not.toHaveBeenCalled();
   });
 
   it('a venue without iiko has nothing to unschedule', async () => {

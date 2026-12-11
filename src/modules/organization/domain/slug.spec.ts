@@ -1,6 +1,6 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import UpdateOrganizationDto from '../dto/update-organization.dto';
+import { UpdateSlugDto } from '../dto/update-slug.dto';
 import { isValidSlug, slugify } from './slug';
 
 describe('slug rules', () => {
@@ -63,9 +63,9 @@ describe('slug rules', () => {
     expect(slugify('a'.repeat(100), 59)).toHaveLength(59);
   });
 
-  it('UpdateOrganizationDto validates slug with the same rules', async () => {
+  it('UpdateSlugDto validates slug with the same rules', async () => {
     const errors = async (slug: unknown) =>
-      (await validate(plainToInstance(UpdateOrganizationDto, { slug }))).map(
+      (await validate(plainToInstance(UpdateSlugDto, { slug }))).map(
         (e) => e.property,
       );
     expect(await errors('cafe-example')).toEqual([]);
@@ -73,5 +73,6 @@ describe('slug rules', () => {
     expect(await errors('3F2B8C1E-4D5A-4B6C-8D7E-9F0A1B2C3D4E')).toEqual([
       'slug',
     ]);
+    expect(await errors(undefined)).toEqual(['slug']);
   });
 });

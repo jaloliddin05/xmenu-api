@@ -503,7 +503,7 @@
     },
     "/auth/step-up": {
       "post": {
-        "description": "Send the token as X-Step-Up-Token. It is bound to this login (sid) and may be used any number of times until it expires. Wrong passwords: at most 5 per 15 minutes per user, then 429 rate_limited; the login lockout is not affected.",
+        "description": "Send the token as X-Step-Up-Token. It is bound to this login (sid) and to `action` (details.action of 403 step_up_required) and may be used for that action any number of times until it expires. Wrong passwords: at most 5 per 15 minutes per user, then 429 rate_limited; the login lockout is not affected.",
         "operationId": "StaffSessionsController_issueStepUp",
         "parameters": [],
         "requestBody": {
@@ -544,7 +544,7 @@
             }
           }
         },
-        "summary": "Confirm the password once more: the token opens critical actions (payment keys, bot, iiko, deleting the venue or the account) for 5 minutes",
+        "summary": "Confirm the password once more for one critical action (payment keys, bot, iiko, operators, domains, slug, deleting the venue or the account): the token opens only that action, for 5 minutes",
         "tags": [
           "Auth"
         ],
@@ -1358,6 +1358,7 @@
         "x-permission": "profile"
       },
       "delete": {
+        "description": "The owner of a venue cannot: 409 owner_has_organization (delete the venue first; that deletes the account too).",
         "operationId": "UserController_remove",
         "parameters": [
           {
@@ -1371,7 +1372,7 @@
           {
             "name": "X-Step-Up-Token",
             "in": "header",
-            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
             "required": true,
             "schema": {
               "type": "string"
@@ -1380,7 +1381,10 @@
         ],
         "responses": {
           "403": {
-            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
+          },
+          "409": {
+            "description": "owner_has_organization"
           },
           "default": {
             "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
@@ -1393,7 +1397,7 @@
             }
           }
         },
-        "summary": "Method: delete",
+        "summary": "Delete your staff account",
         "tags": [
           "User"
         ],
@@ -1492,7 +1496,7 @@
           {
             "name": "X-Step-Up-Token",
             "in": "header",
-            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
             "required": true,
             "schema": {
               "type": "string"
@@ -1504,7 +1508,7 @@
             "description": "Venue deleted"
           },
           "403": {
-            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "409": {
             "description": "has_active_orders: the venue has unfinished orders"
@@ -1609,6 +1613,83 @@
           }
         },
         "summary": "Slug mavjudligini tekshirish",
+        "tags": [
+          "Organization"
+        ],
+        "x-permission": "venue"
+      }
+    },
+    "/organization/{id}/slug": {
+      "put": {
+        "description": "The same slug changes nothing. Guest pages of the old and the new address are revalidated; the old address is not redirected.",
+        "operationId": "OrganizationController_changeSlug",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Step-Up-Token",
+            "in": "header",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSlugDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "slug": {
+                      "type": "string",
+                      "example": "cafe-example"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validation_error: slug breaks the rule (fields[].field slug)"
+          },
+          "403": {
+            "description": "step_up_required (details.action slug_changed)\n\nstep_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
+          },
+          "409": {
+            "description": "slug_taken"
+          },
+          "default": {
+            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Change the public address (slug); needs a step-up",
         "tags": [
           "Organization"
         ],
@@ -2223,7 +2304,7 @@
           {
             "name": "X-Step-Up-Token",
             "in": "header",
-            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
             "required": true,
             "schema": {
               "type": "string"
@@ -2258,7 +2339,7 @@
             "description": "No or invalid owner token"
           },
           "403": {
-            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "409": {
             "description": "bot_already_connected: the bot belongs to another venue"
@@ -2295,7 +2376,7 @@
           {
             "name": "X-Step-Up-Token",
             "in": "header",
-            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
             "required": true,
             "schema": {
               "type": "string"
@@ -2317,7 +2398,7 @@
             "description": "No or invalid owner token"
           },
           "403": {
-            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "default": {
             "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
@@ -2645,7 +2726,7 @@
           {
             "name": "X-Step-Up-Token",
             "in": "header",
-            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
             "required": true,
             "schema": {
               "type": "string"
@@ -2664,7 +2745,7 @@
             }
           },
           "403": {
-            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "default": {
             "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
@@ -2691,7 +2772,7 @@
           {
             "name": "X-Step-Up-Token",
             "in": "header",
-            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
             "required": true,
             "schema": {
               "type": "string"
@@ -2720,7 +2801,7 @@
             }
           },
           "403": {
-            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "default": {
             "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
@@ -5121,7 +5202,7 @@
           {
             "name": "X-Step-Up-Token",
             "in": "header",
-            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
             "required": true,
             "schema": {
               "type": "string"
@@ -5150,7 +5231,7 @@
             }
           },
           "403": {
-            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "default": {
             "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
@@ -5778,7 +5859,7 @@
           {
             "name": "X-Step-Up-Token",
             "in": "header",
-            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
             "required": true,
             "schema": {
               "type": "string"
@@ -5797,7 +5878,7 @@
         },
         "responses": {
           "403": {
-            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "default": {
             "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
@@ -5832,7 +5913,7 @@
           {
             "name": "X-Step-Up-Token",
             "in": "header",
-            "description": "Token from POST /auth/step-up (5 minutes, this login only); missing, invalid or expired: 403 step_up_required",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
             "required": true,
             "schema": {
               "type": "string"
@@ -5841,7 +5922,7 @@
         ],
         "responses": {
           "403": {
-            "description": "step_up_required: confirm the action with the password (POST /auth/step-up)"
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "default": {
             "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
@@ -8704,6 +8785,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Step-Up-Token",
+            "in": "header",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -8748,14 +8838,7 @@
             }
           },
           "403": {
-            "description": "The user has no organization",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "404": {
             "description": "Not your organization (any other id looks missing); domain_not_found: no such domain of this venue",
@@ -8829,6 +8912,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Step-Up-Token",
+            "in": "header",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8853,14 +8945,7 @@
             }
           },
           "403": {
-            "description": "The user has no organization",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "404": {
             "description": "Not your organization (any other id looks missing); domain_not_found: no such domain of this venue",
@@ -9073,12 +9158,22 @@
         "x-permission": "staff"
       },
       "post": {
+        "description": "Always 202 without a body, whether the phone is free or not (the list shows the invitation). A phone with a staff account, an open invitation of another venue, or already the staff of this venue gets no invitation, and its code request sends nothing. At most 10 open invitations per venue.",
         "operationId": "StaffController_invite",
         "parameters": [
           {
             "name": "id",
             "required": true,
             "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Step-Up-Token",
+            "in": "header",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -9095,15 +9190,8 @@
           }
         },
         "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StaffMemberDto"
-                }
-              }
-            }
+          "202": {
+            "description": "Accepted; read the list again"
           },
           "400": {
             "description": "invalid_phone, validation_error",
@@ -9126,14 +9214,7 @@
             }
           },
           "403": {
-            "description": "forbidden: not the owner (operators have no `staff` permission)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "404": {
             "description": "Not your organization (any other id looks missing), or no such staff member in it",
@@ -9145,18 +9226,8 @@
               }
             }
           },
-          "409": {
-            "description": "phone_taken: the phone has a staff account, or an open invitation of another venue",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "429": {
-            "description": "rate_limited: too many invitations from this venue",
+            "description": "too_many_invitations: 10 open invitations already; rate_limited: too many invitations from this venue in an hour",
             "content": {
               "application/json": {
                 "schema": {
@@ -9181,7 +9252,7 @@
             "access-token": []
           }
         ],
-        "summary": "Invite an operator by phone (valid 72 h; inviting the phone again restarts it). Nothing is sent: the operator opens the dashboard, gets a code (POST /auth/invitation/code) and sets a password",
+        "summary": "Invite an operator by phone (valid 24 h; inviting the phone again restarts it). Nothing is sent: the operator opens the dashboard, gets a code (POST /auth/invitation/code) and sets a password",
         "tags": [
           "Organization staff"
         ],
@@ -9207,6 +9278,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Step-Up-Token",
+            "in": "header",
+            "description": "Token from POST /auth/step-up for this action (5 minutes, this login only); missing, invalid, expired or issued for another action: 403 step_up_required with details.action",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -9224,14 +9304,7 @@
             }
           },
           "403": {
-            "description": "forbidden: not the owner (operators have no `staff` permission)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
+            "description": "step_up_required: confirm the action with the password (POST /auth/step-up with details.action)"
           },
           "404": {
             "description": "Not your organization (any other id looks missing), or no such staff member in it",
@@ -9683,6 +9756,8 @@
           "phone_taken",
           "wrong_password",
           "step_up_required",
+          "owner_has_organization",
+          "too_many_invitations",
           "invalid_address",
           "address_not_found",
           "address_limit_reached",
@@ -10358,10 +10433,30 @@
           "password": {
             "type": "string",
             "description": "Current password of the owner"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "payment_keys_changed",
+              "telegram_bot_changed",
+              "telegram_bot_removed",
+              "iiko_key_changed",
+              "iiko_disconnected",
+              "organization_deleted",
+              "account_deleted",
+              "refund_marked_manual",
+              "operator_invited",
+              "operator_revoked",
+              "domain_added",
+              "domain_verified",
+              "slug_changed"
+            ],
+            "description": "The critical action to confirm (details.action of 403 step_up_required); the token opens only this action"
           }
         },
         "required": [
-          "password"
+          "password",
+          "action"
         ]
       },
       "StaffStepUpTokenDto": {
@@ -10369,7 +10464,7 @@
         "properties": {
           "stepUpToken": {
             "type": "string",
-            "description": "Send as X-Step-Up-Token on critical actions; valid for this login only, any number of times until it expires"
+            "description": "Send as X-Step-Up-Token on the confirmed action; valid for this login and this action only, any number of times until it expires"
           },
           "expiresIn": {
             "type": "number",
@@ -10880,11 +10975,6 @@
             "minLength": 2,
             "maxLength": 100
           },
-          "slug": {
-            "type": "string",
-            "description": "Public slug: 3-63 chars: a-z, 0-9 and single dashes between words; must not look like an id or be a name reserved by the platform. Taken by another venue: 409 slug_taken",
-            "example": "cafe-example"
-          },
           "logo": {
             "type": "string",
             "description": "logo",
@@ -10919,6 +11009,19 @@
             }
           }
         }
+      },
+      "UpdateSlugDto": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Public slug: 3-63 chars: a-z, 0-9 and single dashes between words; must not look like an id or be a name reserved by the platform. Taken by another venue: 409 slug_taken",
+            "example": "cafe-example"
+          }
+        },
+        "required": [
+          "slug"
+        ]
       },
       "FullThemeDto": {
         "type": "object",

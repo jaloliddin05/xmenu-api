@@ -86,12 +86,12 @@ describe('Payment providers: the last payment method at delivery stays (W13F-04)
     request(app.getHttpServer())
       .post(`/payment-provider/${provider}/disable`)
       .set('Authorization', owner)
-      .set('X-Step-Up-Token', stepUpToken('owner'));
+      .set('X-Step-Up-Token', stepUpToken('owner', 'payment_keys_changed'));
   const upsert = (provider: string, body: object) =>
     request(app.getHttpServer())
       .put(`/payment-provider/${provider}`)
       .set('Authorization', owner)
-      .set('X-Step-Up-Token', stepUpToken('owner'))
+      .set('X-Step-Up-Token', stepUpToken('owner', 'payment_keys_changed'))
       .send(body);
 
   it('disabling a provider without a fresh password is 403 step_up_required on the server (docs/PAYMENTS.md, 6)', async () => {

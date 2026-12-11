@@ -55,7 +55,11 @@ describe('step-up audit', () => {
     const req = request(app.getHttpServer())
       .put(`/critical/${provider}`)
       .set('Authorization', `Bearer ${staffToken('owner')}`);
-    if (stepUp) void req.set('X-Step-Up-Token', stepUpToken('owner'));
+    if (stepUp)
+      void req.set(
+        'X-Step-Up-Token',
+        stepUpToken('owner', 'payment_keys_changed'),
+      );
     return req;
   };
 
@@ -72,7 +76,7 @@ describe('step-up audit', () => {
     const res = await request(app.getHttpServer())
       .delete('/critical')
       .set('Authorization', `Bearer ${staffToken('owner')}`)
-      .set('X-Step-Up-Token', stepUpToken('owner'));
+      .set('X-Step-Up-Token', stepUpToken('owner', 'organization_deleted'));
     expect(res.status).toBe(200);
     await new Promise((r) => setImmediate(r));
     expect(notifier.calls.map((c) => c.action)).toEqual([

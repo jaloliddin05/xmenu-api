@@ -106,14 +106,16 @@ describe('Organization endpoints: own organization only (IDOR)', () => {
     );
   });
 
-  it('drops the cached tenant after an update, so the new name and slug apply at once', async () => {
-    await controller.update(
-      t.mine.org.id,
-      { name: 'Mine 2', slug: 'mine-2' } as any,
-      {},
-      req,
-    );
+  it('drops the cached tenant after an update, so the new name applies at once', async () => {
+    await controller.update(t.mine.org.id, { name: 'Mine 2' } as any, {}, req);
     expect(tenants.invalidate).toHaveBeenCalledWith(t.mine.org.id);
+  });
+
+  it('refuses to change their slug', async () => {
+    await refused(controller.changeSlug(t.theirs.org.id, { slug: 'x-y' }, req));
+    expect(
+      db.data.organization.find((o) => o.id === t.theirs.org.id)?.slug,
+    ).toBe('theirs');
   });
 });
 
@@ -122,17 +124,23 @@ describe('Organization slug', () => {
   let t: ReturnType<typeof seedTwoTenants>;
   let controller: OrganizationController;
   let req: { user: { organization: { id: string; slug: string } } };
+  let revalidate: { addRevalidationJob: jest.Mock };
+  let tenants: { invalidate: jest.Mock };
+  let botProfile: { syncMenuButton: jest.Mock };
 
   beforeEach(() => {
     db = new FakeMenuPrisma();
     t = seedTwoTenants(db);
+    revalidate = { addRevalidationJob: jest.fn() };
+    tenants = { invalidate: jest.fn() };
+    botProfile = { syncMenuButton: jest.fn() };
     controller = new OrganizationController(
       new OrganizationService(
         db as any,
         { updateFile: jest.fn(), removeFile: jest.fn() } as any,
-        { addRevalidationJob: jest.fn() } as any,
-        { invalidate: jest.fn() } as any,
-        { syncMenuButton: jest.fn() } as any,
+        revalidate as any,
+        tenants as any,
+        botProfile as any,
       ),
     );
     req = { user: { organization: { id: t.mine.org.id, slug: 'mine' } } };
@@ -143,7 +151,7 @@ describe('Organization slug', () => {
 
   it('409s a slug another venue already has, and changes nothing', async () => {
     await expect(
-      controller.update(t.mine.org.id, { slug: 'theirs' } as any, {}, req),
+      controller.changeSlug(t.mine.org.id, { slug: 'theirs' }, req),
     ).rejects.toMatchObject({
       status: 409,
       response: { code: 'slug_taken' },
@@ -152,10 +160,28 @@ describe('Organization slug', () => {
     expect(db.log).toEqual([]);
   });
 
-  it('accepts my current slug and a free one', async () => {
-    await controller.update(t.mine.org.id, { slug: 'mine' } as any, {}, req);
-    await controller.update(t.mine.org.id, { slug: 'mine-2' } as any, {}, req);
+  it('my current slug changes nothing', async () => {
+    await expect(
+      controller.changeSlug(t.mine.org.id, { slug: 'mine' }, req),
+    ).resolves.toEqual({ slug: 'mine' });
+    expect(db.log).toEqual([]);
+    expect(revalidate.addRevalidationJob).not.toHaveBeenCalled();
+    expect(botProfile.syncMenuButton).not.toHaveBeenCalled();
+  });
+
+  it('a free slug: changed, cached tenant dropped, both addresses revalidated, bot menu button synced', async () => {
+    await expect(
+      controller.changeSlug(t.mine.org.id, { slug: 'mine-2' }, req),
+    ).resolves.toEqual({ slug: 'mine-2' });
     expect(slugOf(t.mine.org.id)).toBe('mine-2');
+    expect(tenants.invalidate).toHaveBeenCalledWith(t.mine.org.id);
+    expect(revalidate.addRevalidationJob).toHaveBeenCalledWith({
+      tenantId: t.mine.org.id,
+      route: 'organization',
+      slug: 'mine-2',
+      oldSlug: 'mine',
+    });
+    expect(botProfile.syncMenuButton).toHaveBeenCalledWith(t.mine.org.id);
   });
 
   it('turns a unique-index race into 409', async () => {
@@ -167,7 +193,7 @@ describe('Organization slug', () => {
       }),
     );
     await expect(
-      controller.update(t.mine.org.id, { slug: 'fresh' } as any, {}, req),
+      controller.changeSlug(t.mine.org.id, { slug: 'fresh' }, req),
     ).rejects.toMatchObject({ status: 409 });
   });
 

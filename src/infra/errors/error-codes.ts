@@ -211,7 +211,7 @@ export const ERROR_CODES = spec({
   phone_taken: {
     status: 409,
     message: 'Phone is already registered',
-    when: 'Номер уже принадлежит подтверждённому сотруднику; приглашение оператора: у номера есть аккаунт или открытое приглашение другого заведения',
+    when: 'Номер уже принадлежит подтверждённому сотруднику (подтверждение регистрации)',
   },
   wrong_password: {
     status: 400,
@@ -221,7 +221,18 @@ export const ERROR_CODES = spec({
   step_up_required: {
     status: 403,
     message: 'Confirm the action with the password',
-    when: 'Критичное действие владельца без действующего `X-Step-Up-Token`: заголовка нет, токен неверный, просрочен или выдан для другого входа; получить токен: `POST /auth/step-up`',
+    when: 'Критичное действие владельца без действующего `X-Step-Up-Token`: заголовка нет, токен неверный, просрочен, выдан для другого входа или другого действия; `details.action`: действие, для которого нужен токен (`POST /auth/step-up` с этим `action`)',
+    details: ['action'],
+  },
+  owner_has_organization: {
+    status: 409,
+    message: 'Delete the venue first',
+    when: 'Удаление аккаунта владельца, у которого есть заведение: сначала удаляется заведение (`DELETE /organization/:id`), аккаунт уходит вместе с ним',
+  },
+  too_many_invitations: {
+    status: 429,
+    message: 'Too many open invitations',
+    when: 'Приглашение оператора: у заведения уже 10 открытых приглашений; отменить ненужные или дождаться, пока истекут (24 ч)',
   },
 
   // Addresses
