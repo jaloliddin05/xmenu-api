@@ -395,7 +395,7 @@ export const ERROR_CODES = spec({
   courier_phone_taken: {
     status: 409,
     message: 'A courier with this phone exists',
-    when: 'У заведения уже есть курьер с этим телефоном',
+    when: 'У заведения уже есть активный курьер с этим телефоном',
   },
   courier_inactive: {
     status: 409,

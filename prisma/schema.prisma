@@ -1125,8 +1125,10 @@ model courier {
   orders          customer_order[]
   cards           courier_card[]
 
-  @@unique([organization_id, phone])
-  @@unique([organization_id, telegram_user_id])
+  // phone and telegram_user_id are unique among the ACTIVE couriers of a venue (partial unique indexes in the
+  // migration: Prisma cannot express them); a disabled courier keeps the history and frees the phone
+  @@index([organization_id, phone])
+  @@index([organization_id, telegram_user_id])
   @@index([organization_id, is_active])
 }
 

@@ -93,6 +93,7 @@ describe('courier card', () => {
     expect(parseCourierAction(all.callback_data)).toEqual({
       a: 'pick_all',
       branchId: BRANCH_ID,
+      from: 'ready',
     });
   });
 
@@ -153,6 +154,7 @@ describe('courier card', () => {
       a: 'refused',
       orderId: ORDER_ID,
       reason: 'changed_mind',
+      from: 'on_the_way',
     });
   });
 
@@ -218,11 +220,23 @@ describe('courier button data', () => {
       { a: 'cannot_deliver', orderId: ORDER_ID },
       { a: 'delivered_card', orderId: ORDER_ID },
     ] as const;
-    for (const action of actions) {
-      const data = encodeCourierAction(action);
-      expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
-      expect(parseCourierAction(data)).toEqual(action);
-    }
+    for (const action of actions)
+      for (const from of ['ready', 'on_the_way', 'problem_at_door'] as const) {
+        const data = encodeCourierAction(action, from);
+        expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
+        expect(parseCourierAction(data)).toEqual({ ...action, from });
+      }
+  });
+
+  it('parses a button of the old format (no status) as stale', () => {
+    expect(parseCourierAction('cr:pk:' + ORDER_ID)).toEqual({
+      a: 'pick',
+      orderId: ORDER_ID,
+      from: null,
+    });
+    expect(
+      parseCourierAction('cr:rf:' + ORDER_ID + ':changed_mind'),
+    ).toMatchObject({ a: 'refused', from: null });
   });
 
   it.each([
@@ -232,8 +246,12 @@ describe('courier button data', () => {
     'cr:xx:' + ORDER_ID,
     'cr:pk:not-a-uuid',
     'cr:pk:' + ORDER_ID + ':extra',
+    'cr:pk:w:' + ORDER_ID + ':extra',
+    'cr:pk:x:' + ORDER_ID,
     'cr:rf:' + ORDER_ID,
+    'cr:rf:w:' + ORDER_ID,
     'cr:rf:' + ORDER_ID + ':made_up',
+    'cr:rf:w:' + ORDER_ID + ':made_up',
   ])('refuses forged data %p', (data) => {
     expect(parseCourierAction(data)).toBeNull();
   });

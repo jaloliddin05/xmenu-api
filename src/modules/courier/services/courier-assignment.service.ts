@@ -14,6 +14,7 @@ import {
   OrderTransitionService,
 } from 'src/modules/order/services/order-transition.service';
 import { LiveEventBus } from 'src/modules/live/live-event-bus';
+import { lockOpenShift } from './courier-shift.service';
 
 /** Statuses in which the operator may assign, reassign or take off the courier (before "picked up"). */
 const ASSIGNABLE: readonly OrderStatusName[] = [
@@ -49,15 +50,15 @@ export class CourierAssignmentService {
   ): Promise<void> {
     const result = await this.withRetry(() =>
       this.prisma.$transaction(async (tx) => {
+        // The shift row first (then the order): ending the shift takes the same lock, see lockOpenShift
+        const shift = await lockOpenShift(tx, courierId);
         const order = await this.loadOrder(tx, organizationId, orderId);
         const courier = await tx.courier.findFirst({
           where: { id: courierId, organization_id: organizationId },
-          include: { shifts: { where: { status: 'open' }, take: 1 } },
         });
         if (!courier)
           throw new AppException('not_found', { message: 'Courier not found' });
         if (!courier.is_active) throw new AppException('courier_inactive');
-        const shift = courier.shifts[0];
         if (!shift) throw new AppException('courier_not_on_shift');
         if (order.courier_id === courierId)
           return { order, previous: null, changed: false };

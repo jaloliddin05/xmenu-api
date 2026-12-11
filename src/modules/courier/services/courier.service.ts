@@ -168,7 +168,8 @@ export class CourierService {
   /**
    * Disabling takes effect at once: the bot refuses the courier's buttons, open invitations are voided, the
    * unfinished orders are taken off and wait for another courier, an open shift ends (it still waits for the
-   * cash reconciliation). There is no way back in the MVP: add the courier again.
+   * cash reconciliation). There is no way back: add the courier again (the phone and the Telegram account of a
+   * disabled courier are free, the old row stays for the history).
    */
   async disable(
     organizationId: string,
