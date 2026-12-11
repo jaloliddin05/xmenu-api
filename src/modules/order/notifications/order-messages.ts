@@ -286,6 +286,14 @@ ${t.refunding(guestSum(order.total, order.currency ?? 'UZS', lang))}`
   }
 }
 
+/**
+ * The branch chat card of an order whose personal data was removed (the guest deleted the account or the retention
+ * period passed): the number stays so the chat history still makes sense, no buttons.
+ */
+export function buildGuestDataErasedText(number: number): string {
+  return `Заказ №${number}\nДанные гостя удалены`;
+}
+
 /** Urgent message to the branch chat about a delivery problem (docs/DELIVERY.md, "Проблемные ситуации"). */
 export function buildDeliveryAlertText(
   number: number,

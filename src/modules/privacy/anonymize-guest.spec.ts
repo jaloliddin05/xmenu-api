@@ -11,6 +11,8 @@ const result = {
   sessions: 1,
   authEvents: 3,
   orders: 4,
+  sids: ['fam-1'],
+  orderIds: ['o1', 'o2'],
 };
 
 function deps(over: Partial<AnonymizeGuestDeps> = {}): AnonymizeGuestDeps {
@@ -74,5 +76,39 @@ describe('runAnonymizeGuest', () => {
     expect((await runAnonymizeGuest(args, noGuest)).code).toBe(1);
     expect(noVenue.deleteGuest).not.toHaveBeenCalled();
     expect(noGuest.deleteGuest).not.toHaveBeenCalled();
+  });
+
+  it('--apply revokes the logins and queues the bot messages after the deletion', async () => {
+    const afterCommit = jest.fn(async () => ({ revoked: 1, queued: 2 }));
+    const out = await runAnonymizeGuest(
+      { ...args, apply: true },
+      deps({ afterCommit }),
+    );
+    expect(afterCommit).toHaveBeenCalledWith(
+      expect.objectContaining({ sids: ['fam-1'], orderIds: ['o1', 'o2'] }),
+    );
+    const text = out.lines.join('\n');
+    expect(text).toContain('logins put on the denylist: 1');
+    expect(text).toContain('orders queued for bot message editing: 2');
+    expect(out.code).toBe(0);
+  });
+
+  it('without Redis it says what was not done; the deletion stands', async () => {
+    const afterCommit = jest.fn(async () => 'Redis unavailable (ECONNREFUSED)');
+    const out = await runAnonymizeGuest(
+      { ...args, apply: true },
+      deps({ afterCommit }),
+    );
+    expect(out.lines[0]).toBe('APPLIED');
+    expect(out.lines.join('\n')).toContain(
+      'WARNING: Redis unavailable (ECONNREFUSED): access tokens live until they expire, bot messages are not edited',
+    );
+    expect(out.code).toBe(0);
+  });
+
+  it('a dry run touches neither the denylist nor the queue', async () => {
+    const afterCommit = jest.fn();
+    await runAnonymizeGuest(args, deps({ afterCommit }));
+    expect(afterCommit).not.toHaveBeenCalled();
   });
 });

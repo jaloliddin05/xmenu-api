@@ -1,5 +1,4 @@
 import { Prisma } from '@prisma/client';
-import { FINAL_STATUSES } from 'src/modules/order/domain/order-state-machine';
 import {
   PrivacyRetentionService,
   RETENTION_BATCH,
@@ -8,6 +7,8 @@ import {
 const now = new Date('2026-11-22T00:00:00.000Z');
 const DAY = 24 * 60 * 60 * 1000;
 
+type Where = { id?: { in: unknown[] }; customer_id?: { in: unknown[] } };
+
 /** `rows(n)` returns n ids for the first call and then nothing, like a table that was cleaned. */
 function table(counts: number[]) {
   const queue = [...counts];
@@ -15,18 +16,38 @@ function table(counts: number[]) {
     findMany: jest.fn(async () =>
       Array.from({ length: queue.shift() ?? 0 }, (_, i) => ({ id: `id${i}` })),
     ),
-    deleteMany: jest.fn(async (a: { where: { id: { in: unknown[] } } }) => ({
-      count: a.where.id.in.length,
+    // By id (retention) or by customer_id (anonymizeGuests: one row per guest here)
+    deleteMany: jest.fn(async (a: { where: Where }) => ({
+      count: (a.where.id ?? a.where.customer_id)?.in.length ?? 0,
     })),
-    updateMany: jest.fn(async (a: { where: { id: { in: unknown[] } } }) => ({
-      count: a.where.id.in.length,
+    updateMany: jest.fn(async (a: { where: Where }) => ({
+      count: (a.where.id ?? a.where.customer_id)?.in.length ?? 0,
     })),
   };
 }
 
-function setup(c: Partial<Record<string, number[]>> = {}) {
+function setup(
+  c: Partial<Record<string, number[]>> = {},
+  opts: { erasure?: { enqueue: jest.Mock } } = {},
+) {
+  const guests = table(c.guests ?? []);
   const prisma = {
-    customer_order: table(c.orders ?? []),
+    // clearOrderPii and anonymizeGuests run in a transaction on the same tables
+    $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
+    $executeRaw: jest.fn(async () => 0),
+    pos_order: { updateMany: jest.fn(async () => ({ count: 0 })) },
+    customer: {
+      ...guests,
+      // the re-check inside the transaction keeps the whole batch
+      findMany: jest.fn(async (a: { where: { id?: { in: string[] } } }) =>
+        a.where.id ? a.where.id.in.map((id) => ({ id })) : guests.findMany(),
+      ),
+    },
+    customer_address: { deleteMany: jest.fn(async () => ({ count: 1 })) },
+    customer_order: {
+      ...table(c.orders ?? []),
+      findMany: jest.fn(),
+    },
     staff_auth_event: table(c.events ?? []),
     staff_session: table(c.sessions ?? []),
     customer_auth_event: table(c.guestEvents ?? []),
@@ -35,11 +56,25 @@ function setup(c: Partial<Record<string, number[]>> = {}) {
     application: table(c.applications ?? []),
     staff_push_subscription: table(c.pushSubscriptions ?? []),
   };
-  return { prisma, service: new PrivacyRetentionService(prisma as never) };
+  // Retention reads orders by age; anonymizeGuests reads a guest's orders by customer_id (one order each here)
+  const orderBatches = table(c.orders ?? []);
+  prisma.customer_order.findMany.mockImplementation(
+    async (a: { where: { customer_id?: { in: string[] } } }) =>
+      a.where.customer_id
+        ? a.where.customer_id.in.map((id) => ({ id: `order-of-${id}` }))
+        : orderBatches.findMany(),
+  );
+  return {
+    prisma,
+    service: new PrivacyRetentionService(
+      prisma as never,
+      opts.erasure as never,
+    ),
+  };
 }
 
 describe('PrivacyRetentionService.run', () => {
-  it('anonymizes only finished, old orders that still hold personal data', async () => {
+  it('anonymizes old orders in any status that still hold personal data', async () => {
     const { prisma, service } = setup({ orders: [2] });
     const r = await service.run(now, { ORDER_PII_RETENTION_DAYS: '30' });
 
@@ -49,15 +84,19 @@ describe('PrivacyRetentionService.run', () => {
         {
           where: {
             created_at: { lt: Date };
-            status: { in: string[] };
+            status?: unknown;
             OR: unknown[];
           };
         },
       ]
     )[0].where;
     expect(where.created_at.lt.getTime()).toBe(now.getTime() - 30 * DAY);
-    expect(where.status.in).toEqual([...FINAL_STATUSES]);
-    expect(where.OR).toHaveLength(5);
+    // An unfinished order keeps no personal data past the period either
+    expect(where.status).toBeUndefined();
+    expect(where.OR).toHaveLength(7);
+    // cancel_reason, the journal and the iiko address go with it (clearOrderPii)
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(prisma.pos_order.updateMany).toHaveBeenCalledTimes(1);
     expect(
       (
         prisma.customer_order.updateMany.mock.calls[0] as unknown as [
@@ -65,6 +104,56 @@ describe('PrivacyRetentionService.run', () => {
         ]
       )[0].data,
     ).toMatchObject({ phone: null, address_snapshot: Prisma.DbNull });
+  });
+
+  it('anonymizes guests with no sign-in and no order within the order period', async () => {
+    const { prisma, service } = setup({ guests: [2] });
+    const r = await service.run(now, { ORDER_PII_RETENTION_DAYS: '30' });
+
+    expect(r.guests).toBe(2);
+    const cutoff = new Date(now.getTime() - 30 * DAY);
+    expect(
+      (prisma.customer.findMany.mock.calls[0] as unknown[])[0],
+    ).toMatchObject({
+      where: {
+        deleted_at: null,
+        OR: [
+          { last_login_at: { lt: cutoff } },
+          { last_login_at: null, created_at: { lt: cutoff } },
+        ],
+        orders: { none: { created_at: { gte: cutoff } } },
+      },
+    });
+    const update = (
+      prisma.customer.updateMany.mock.calls[0] as unknown as [
+        { where: unknown; data: Record<string, unknown> },
+      ]
+    )[0];
+    expect(update.where).toEqual({ id: { in: ['id0', 'id1'] } });
+    expect(update.data).toMatchObject({ phone: null, name: null });
+    expect(update.data.deleted_at).toEqual(now);
+    expect(prisma.customer_address.deleteMany).toHaveBeenCalledWith({
+      where: { customer_id: { in: ['id0', 'id1'] } },
+    });
+  });
+
+  it('queues the bot messages of every order it anonymized for editing', async () => {
+    const erasure = { enqueue: jest.fn(async () => 1) };
+    const { service } = setup({ orders: [2], guests: [1] }, { erasure });
+    await service.run(now, {});
+    expect(erasure.enqueue).toHaveBeenCalledWith(['id0', 'id1']);
+    expect(erasure.enqueue).toHaveBeenCalledWith(['order-of-id0']);
+  });
+
+  it('a queue that is down does not stop the run', async () => {
+    const erasure = {
+      enqueue: jest.fn(async () => {
+        throw new Error('redis down');
+      }),
+    };
+    const { service } = setup({ orders: [1], events: [2] }, { erasure });
+    const r = await service.run(now, {});
+    expect(r).toMatchObject({ orders: 1, staffAuthEvents: 2 });
   });
 
   it('deletes old audit rows, expired sessions and old applications with the fixed boundaries', async () => {
@@ -170,6 +259,7 @@ describe('PrivacyRetentionService.run', () => {
     const r = await service.run(now, {});
     expect(r).toEqual({
       orders: 0,
+      guests: 0,
       staffAuthEvents: 0,
       staffSessions: 0,
       customerAuthEvents: 0,
@@ -195,6 +285,7 @@ describe('PrivacyRetentionService.run', () => {
     expect(log.mock.calls[0]).toEqual([
       expect.stringContaining('orders anonymized=1'),
     ]);
+    expect(log.mock.calls[0][0]).toContain('guests anonymized=0');
     expect(log.mock.calls[0][0]).toContain('push_subscription deleted=0');
     expect(log.mock.calls[0][0]).toContain('customer_session deleted=0');
     expect(log.mock.calls[0][0]).toContain('sms_message deleted=0');

@@ -104,6 +104,11 @@ function int(name: string, def: number): number {
   return Number.isInteger(n) && n > 0 ? n : def;
 }
 
+/** Lifetime of a guest access token; the denylist keeps a revoked login this long. */
+export function customerAccessTtlSeconds(): number {
+  return int('ACCESS_TTL_SECONDS', 900);
+}
+
 export function loadInitDataConfig(): InitDataConfig {
   return {
     telegramInitDataMaxAgeSeconds: int(
@@ -146,7 +151,7 @@ export function loadCustomerAuthConfig(): CustomerAuthConfig {
         DEFAULT_OTP_RATE_LIMITS.registerIpHourly,
       ),
     },
-    accessTtlSeconds: int('ACCESS_TTL_SECONDS', 900),
+    accessTtlSeconds: customerAccessTtlSeconds(),
     registrationTtlSeconds: 600,
     refreshTtlDays: int('REFRESH_TTL_DAYS', 30),
     sessionAbsoluteDays: int('SESSION_ABSOLUTE_DAYS', 180),

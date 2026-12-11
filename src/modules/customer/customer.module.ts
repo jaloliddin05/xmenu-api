@@ -8,6 +8,8 @@ import { CustomerRepository } from './repositories/customer.repository';
 import { CustomerAddressService } from './services/customer-address.service';
 import { CustomerAnonymizerService } from './services/customer-anonymizer.service';
 import { CustomerService } from './services/customer.service';
+import { GuestDeletionService } from './services/guest-deletion.service';
+import { GuestMessageErasureQueue } from '../privacy/guest-message-erasure.queue';
 
 @Module({
   imports: [PrismaModule, TenantModule],
@@ -16,6 +18,9 @@ import { CustomerService } from './services/customer.service';
     CustomerRepository,
     CustomerService,
     CustomerAnonymizerService,
+    GuestDeletionService,
+    // Only the producer: the worker that edits the messages lives in PrivacyModule
+    GuestMessageErasureQueue,
     CustomerAddressRepository,
     CustomerAddressService,
   ],

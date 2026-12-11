@@ -3405,7 +3405,7 @@
         ]
       },
       "delete": {
-        "description": "Removes the phone, name, Telegram id, addresses and sessions and anonymizes the guest data in past orders (sums, items, statuses and dates stay). Signing in with the same phone later creates a new guest.",
+        "description": "Removes the phone, name, Telegram id, addresses and sessions and anonymizes the guest data in past orders (sums, items, statuses and dates stay). The access token stops working at once (401 invalid_token); bot messages of the orders with the guest data are edited to \"guest data deleted\" in the background. Signing in with the same phone later creates a new guest.",
         "operationId": "CustomerController_deleteMe",
         "parameters": [
           {
