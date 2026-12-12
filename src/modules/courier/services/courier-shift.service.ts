@@ -37,6 +37,23 @@ export type ShiftEnd =
   | { kind: 'not_open' }
   | { kind: 'has_orders'; activeOrders: number };
 
+/**
+ * Lock the courier's open shift row (SELECT ... FOR UPDATE) for the rest of the transaction. Ending a shift
+ * and assigning an order both take it, so they run one after the other: the order is either counted by the
+ * end (the shift stays open) or the assignment finds no open shift (courier_not_on_shift).
+ * Lock order everywhere: the shift, then the order.
+ */
+export async function lockOpenShift(
+  tx: Prisma.TransactionClient,
+  courierId: string,
+): Promise<{ id: string } | null> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "courier_shift"
+    WHERE "courier_id" = ${courierId} AND "status" = 'open'
+    FOR UPDATE`;
+  return rows[0] ?? null;
+}
+
 const INCLUDE = {
   courier: { select: { id: true, name: true } },
 } satisfies Prisma.courier_shiftInclude;
@@ -85,18 +102,30 @@ export class CourierShiftService {
     });
   }
 
-  /** End the courier's open shift unless orders are still on them. */
+  /**
+   * End the courier's open shift unless orders are still on them. The shift row is locked, as in an
+   * assignment (lockOpenShift): the count and the close see the same orders, so an order assigned at the
+   * same moment either is counted here or finds the shift closed.
+   */
   async end(
     courierId: string,
     by: { by: 'courier' | 'staff'; userId?: string },
   ): Promise<ShiftEnd> {
-    const open = await this.prisma.courier_shift.findFirst({
-      where: { courier_id: courierId, status: 'open' },
+    const result = await this.prisma.$transaction(async (tx) => {
+      const open = await lockOpenShift(tx, courierId);
+      if (!open) return { kind: 'not_open' } as ShiftEnd;
+      const activeOrders = await tx.customer_order.count({
+        where: {
+          courier_id: courierId,
+          status: { in: [...COURIER_HELD_STATUSES] },
+        },
+      });
+      if (activeOrders > 0)
+        return { kind: 'has_orders', activeOrders } as ShiftEnd;
+      return this.close(open.id, by, tx);
     });
-    if (!open) return { kind: 'not_open' };
-    const activeOrders = await this.activeOrders(courierId);
-    if (activeOrders > 0) return { kind: 'has_orders', activeOrders };
-    return this.close(open.id, by);
+    if (result.kind === 'ended') await this.changedByShift(courierId);
+    return result;
   }
 
   /** Disabling a courier: the shift ends even though orders were on it (they were just taken off). */
@@ -104,10 +133,13 @@ export class CourierShiftService {
     courierId: string,
     by: { by: 'courier' | 'staff'; userId?: string },
   ): Promise<void> {
-    const open = await this.prisma.courier_shift.findFirst({
-      where: { courier_id: courierId, status: 'open' },
+    const result = await this.prisma.$transaction(async (tx) => {
+      const open = await lockOpenShift(tx, courierId);
+      return open
+        ? this.close(open.id, by, tx)
+        : ({ kind: 'not_open' } as ShiftEnd);
     });
-    if (open) await this.close(open.id, by);
+    if (result.kind === 'ended') await this.changedByShift(courierId);
   }
 
   async list(
@@ -248,9 +280,10 @@ export class CourierShiftService {
   private async close(
     shiftId: string,
     by: { by: 'courier' | 'staff'; userId?: string },
+    tx: Prisma.TransactionClient,
   ): Promise<ShiftEnd> {
     // Conditional: a shift closed meanwhile (courier and operator at once) is not closed twice
-    const updated = await this.prisma.courier_shift.updateMany({
+    const updated = await tx.courier_shift.updateMany({
       where: { id: shiftId, status: 'open' },
       data: {
         status: 'awaiting_reconciliation',
@@ -259,13 +292,16 @@ export class CourierShiftService {
         ended_by_user_id: by.userId ?? null,
       },
     });
-    if (!updated.count) return { kind: 'not_open' };
-    const shift = await this.prisma.courier_shift.findUnique({
-      where: { id: shiftId },
+    return updated.count ? { kind: 'ended' } : { kind: 'not_open' };
+  }
+
+  /** After the commit: tell the open dashboards (the event never goes out for a rolled back close). */
+  private async changedByShift(courierId: string) {
+    const courier = await this.prisma.courier.findUnique({
+      where: { id: courierId },
       select: { organization_id: true },
     });
-    if (shift) await this.changed(shift.organization_id);
-    return { kind: 'ended' };
+    if (courier) await this.changed(courier.organization_id);
   }
 
   /** Shifts started and ended in the courier bot reach the open dashboard (docs/API.md, "События (SSE)"). */

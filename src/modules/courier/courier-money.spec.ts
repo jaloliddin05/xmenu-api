@@ -249,7 +249,7 @@ describe('delivery timers', () => {
     );
 
     // The guest answered: delivered, the door job is stale
-    await s.press(courier.telegram_user_id, act('dl', o.id));
+    await s.press(courier.telegram_user_id, act('dl', o.id, '', 'p'));
     expect(await fire(o.id, 'door', door.since)).toBe(false);
 
     const refused = await readyWithCourier();

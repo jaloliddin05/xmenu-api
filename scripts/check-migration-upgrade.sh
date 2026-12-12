@@ -27,6 +27,7 @@ set -euo pipefail
 TARGET_MIGRATION="${TARGET_MIGRATION:-20261031120000_channels_publication}"
 POS_MIGRATION="${POS_MIGRATION:-20261120090000_pos_wave15}"
 DELIVERY_V2_MIGRATION="${DELIVERY_V2_MIGRATION:-20261208090000_delivery_v2}"
+COURIER_ACTIVE_MIGRATION="${COURIER_ACTIVE_MIGRATION:-20261212090000_courier_active_unique}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PSQL=(psql --dbname="$DATABASE_URL" -v ON_ERROR_STOP=1 -qtA)
 
@@ -134,6 +135,13 @@ if [ ! -d "$ROOT/prisma/migrations/$DELIVERY_V2_MIGRATION" ]; then
   exit 1
 fi
 npx prisma migrate deploy --schema "$tmp/dv2/prisma/schema.prisma"
+
+echo "== inserting couriers, one active and one disabled (state before $COURIER_ACTIVE_MIGRATION)"
+"${PSQL[@]}" <<'SQL'
+insert into courier (id, organization_id, name, phone, is_active, telegram_user_id, disabled_at, updated_at) values
+  ('00000000-0000-4000-8000-000000000c01', '00000000-0000-4000-8000-000000000001', 'Active', '+998900000001', true, 'tg-1', null, now()),
+  ('00000000-0000-4000-8000-000000000c02', '00000000-0000-4000-8000-000000000001', 'Disabled', '+998900000002', false, 'tg-2', now(), now());
+SQL
 
 echo "== inserting wave 19 delivery rules of five venues (state before $DELIVERY_V2_MIGRATION)"
 # 701: only branch zones (zb2 takes no deliveries); 702: only distance rules (db1 has more orders in 90 days);
@@ -345,6 +353,17 @@ if [ "$enabled" != "$expected_enabled" ]; then
 fi
 must_fail "a second whole-area zone on one branch" \
   "insert into delivery_zone (id, branch_id, name, position, is_active, updated_at) values ('00000000-0000-4000-8000-0000000007e1', '00000000-0000-4000-8000-000000000731', 'x', 9, true, now())"
+
+echo "== couriers after $COURIER_ACTIVE_MIGRATION: phone and Telegram account unique among the active ones"
+couriers="$("${PSQL[@]}" -c "select string_agg(right(id, 3) || ':' || is_active, ',' order by id) from courier")"
+if [ "$couriers" != 'c01:true,c02:false' ]; then
+  echo "FAIL: couriers are '$couriers'" >&2
+  exit 1
+fi
+must_fail "a second active courier with the same phone"   "insert into courier (id, organization_id, name, phone, updated_at) values ('00000000-0000-4000-8000-000000000c03', '00000000-0000-4000-8000-000000000001', 'Twin', '+998900000001', now())"
+must_fail "a second active courier with the same Telegram account"   "insert into courier (id, organization_id, name, phone, telegram_user_id, updated_at) values ('00000000-0000-4000-8000-000000000c03', '00000000-0000-4000-8000-000000000001', 'Twin', '+998900000009', 'tg-1', now())"
+"${PSQL[@]}" -c "insert into courier (id, organization_id, name, phone, telegram_user_id, updated_at) values ('00000000-0000-4000-8000-000000000c04', '00000000-0000-4000-8000-000000000001', 'Again', '+998900000002', 'tg-2', now())"
+must_fail "enabling the disabled courier while the one added again is active"   "update courier set is_active = true where id = '00000000-0000-4000-8000-000000000c02'"
 
 echo "== schema matches the datamodel"
 npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$ROOT/prisma/schema.prisma" --exit-code

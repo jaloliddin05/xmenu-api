@@ -172,5 +172,10 @@ export async function setup() {
 }
 
 export type Ctx = Awaited<ReturnType<typeof setup>>;
-export const act = (a: string, orderId: string, extra = '') =>
-  `cr:${a}:${orderId}${extra}`;
+/** A button as drawn for the order status the card shows (`status` code: r ready, w on the way, p at the door) */
+export const act = (
+  a: string,
+  orderId: string,
+  extra = '',
+  status = a === 'pk' || a === 'pa' ? 'r' : 'w',
+) => `cr:${a}:${status}:${orderId}${extra}`;

@@ -421,8 +421,9 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
 
 ## Курьеры
 Контракт: `docs/API.md`, «Курьеры»; спецификация `../docs/DELIVERY.md`. Модуль `courier`.
-- Модели (`courier/models/courier.prisma`): `courier` (`@@unique([organization_id, phone])`,
-  `@@unique([organization_id, telegram_user_id])`), `courier_invitation` (sha256 токена, 24 ч, одноразовое),
+- Модели (`courier/models/courier.prisma`): `courier` (телефон и `telegram_user_id` уникальны только среди
+  активных курьеров заведения: частичные уникальные индексы в миграции, в схеме простые `@@index`; отключённого можно
+  добавить заново), `courier_invitation` (sha256 токена, 24 ч, одноразовое),
   `courier_shift` (частичный уникальный индекс «одна открытая смена на курьера» в миграции), `courier_card` (сообщение
   карточки на пару заказ–курьер); в `customer_order`: `courier_id`, `courier_assigned_at`, `courier_shift_id`,
   `door_problem`, `door_problem_reason`.
@@ -430,9 +431,11 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   заведения (`TelegramUpdateProcessor`) сначала идут в него (`CourierBotService`), остальное в проверку номера гостя.
   `setWebhook` бота заведения просит `message` и `callback_query`.
 - `CourierAssignmentService`: назначение только курьеру на смене, до «Забрал» (`order_courier_locked` после), optimistic
-  locking по `version`. Отключение курьера (`CourierService.disable`) снимает незавершённые заказы (в пути → `ready`
+  locking по `version`; назначение и окончание смены берут одну блокировку строки открытой смены (`lockOpenShift`,
+  `SELECT … FOR UPDATE`; порядок блокировок: смена, потом заказ), тест на PostgreSQL `courier-shift-lock.db.spec.ts`. Отключение курьера (`CourierService.disable`) снимает незавершённые заказы (в пути → `ready`
   от `system`) и заканчивает смену.
-- Карточка: чистая `courier/domain/courier-card.ts` (тексты и кнопки, данные кнопок `cr:<действие>:<uuid>`), отправка и
+- Карточка: чистая `courier/domain/courier-card.ts` (тексты и кнопки, данные кнопок `cr:<действие>:<r|w|p>:<uuid>`: несут ожидаемый статус заказа, `expectedFrom` в переходе, старая
+  карточка → «Заказ уже изменился» и перерисовка), отправка и
   правка `CourierCardService` (не правится → новая карточка). Тексты бота: `courier/domain/courier-texts.ts` (в
   `BOT_TEXT_FILES`).
 - Внешняя служба: адаптер `ExternalServiceProvider` (`handed_to_external` от `restaurant`, только без своего курьера:
