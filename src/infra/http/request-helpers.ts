@@ -1,3 +1,4 @@
+import { isIP } from 'net';
 import { AppException } from 'src/infra/errors/app-exception';
 
 export const LANGS = ['ru', 'uz', 'en'] as const;
@@ -50,6 +51,41 @@ export function acceptedLanguages(header: string): string[] {
     .filter((l) => l.tag && l.q > 0)
     .sort((a, b) => b.q - a.q || a.index - b.index)
     .map((l) => l.tag);
+}
+
+/**
+ * Key for per-IP rate limits: IPv4 as is, IPv6 reduced to its /64 (a single subscriber owns the whole /64,
+ * so full addresses would let one client dodge every limit). Audit records keep the full address.
+ */
+export function rateLimitKeyIp(ip: string): string {
+  if (!ip) return '';
+  const bare = ip.split('%')[0];
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(bare);
+  if (mapped) return mapped[1];
+  if (isIP(bare) !== 6) return ip;
+  let head = bare;
+  let tail = '';
+  const gap = bare.indexOf('::');
+  if (gap >= 0) {
+    head = bare.slice(0, gap);
+    tail = bare.slice(gap + 2);
+  }
+  const groups = (x: string) => (x ? x.split(':') : []);
+  let h = groups(head);
+  let t = groups(tail);
+  const v4 = t.length ? t[t.length - 1] : h[h.length - 1];
+  if (v4 && v4.includes('.')) {
+    const [a, b, c, d] = v4.split('.').map(Number);
+    const pair = [((a << 8) | b).toString(16), ((c << 8) | d).toString(16)];
+    if (t.length) t = [...t.slice(0, -1), ...pair];
+    else h = [...h.slice(0, -1), ...pair];
+  }
+  const fill = gap >= 0 ? 8 - h.length - t.length : 0;
+  const full = [...h, ...Array<string>(Math.max(fill, 0)).fill('0'), ...t];
+  return `${full
+    .slice(0, 4)
+    .map((g) => parseInt(g || '0', 16).toString(16))
+    .join(':')}::/64`;
 }
 
 /** Client IP and user agent for rate limits and audit (IP honours `trust proxy` set in main.ts). */

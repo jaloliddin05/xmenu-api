@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { rateLimitKeyIp } from 'src/infra/http/request-helpers';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import type Redis from 'ioredis';
@@ -85,7 +86,7 @@ export class StaffAuthService {
     if (!isValidPhone(dto.phone)) throw new AppException('invalid_phone');
     await this.rateLimit.hit([
       {
-        key: `staff:reg:rl:ip:${ctx.ip}`,
+        key: `staff:reg:rl:ip:${rateLimitKeyIp(ctx.ip)}`,
         limit: this.cfg.otpRateLimits.registerIpHourly,
         ttlSeconds: 3600,
       },
@@ -155,8 +156,16 @@ export class StaffAuthService {
     const { phone } = pending;
 
     await this.rateLimit.hit([
-      { key: `sverify:rl:${phone}:${ctx.ip}`, limit: 10, ttlSeconds: 900 },
-      { key: `sverify:rl:ip:${ctx.ip}`, limit: 60, ttlSeconds: 900 },
+      {
+        key: `sverify:rl:${phone}:${rateLimitKeyIp(ctx.ip)}`,
+        limit: 10,
+        ttlSeconds: 900,
+      },
+      {
+        key: `sverify:rl:ip:${rateLimitKeyIp(ctx.ip)}`,
+        limit: 60,
+        ttlSeconds: 900,
+      },
     ]);
 
     await this.otp.consume(
@@ -200,12 +209,12 @@ export class StaffAuthService {
     const phone = formatPhoneNumber(String(dto.login ?? '')).slice(0, 20);
     await this.rateLimit.hit([
       {
-        key: `staff:login:rl:ip:${ctx.ip}`,
+        key: `staff:login:rl:ip:${rateLimitKeyIp(ctx.ip)}`,
         limit: LOGIN_IP_LIMIT,
         ttlSeconds: LOGIN_IP_WINDOW_SECONDS,
       },
     ]);
-    await this.throttle.assertNotLocked(phone, ctx.ip);
+    await this.throttle.assertNotLocked(phone, rateLimitKeyIp(ctx.ip));
 
     const user = isValidPhone(phone)
       ? await this.prisma.user.findUnique({
@@ -220,7 +229,10 @@ export class StaffAuthService {
     );
 
     if (!hash || !matches) {
-      const lockedFor = await this.throttle.registerFailure(phone, ctx.ip);
+      const lockedFor = await this.throttle.registerFailure(
+        phone,
+        rateLimitKeyIp(ctx.ip),
+      );
       await this.events.log('staff_login_failed', ctx, {
         phone,
         userId: user?.id,
@@ -237,7 +249,7 @@ export class StaffAuthService {
       });
     }
 
-    await this.throttle.clearPair(phone, ctx.ip);
+    await this.throttle.clearPair(phone, rateLimitKeyIp(ctx.ip));
     await this.events.log('staff_login', ctx, {
       userId: user!.id,
       organizationId: user!.membership?.organization_id,
@@ -274,14 +286,14 @@ export class StaffAuthService {
         ? await this.otp.requestWithoutDelivery(
             tenant,
             phone,
-            ctx.ip,
+            rateLimitKeyIp(ctx.ip),
             'staff',
             REGISTER_PURPOSE,
           )
         : await this.otp.request(
             tenant,
             phone,
-            ctx.ip,
+            rateLimitKeyIp(ctx.ip),
             'staff',
             'ru',
             REGISTER_PURPOSE,

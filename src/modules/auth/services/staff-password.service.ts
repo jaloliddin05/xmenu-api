@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { rateLimitKeyIp } from 'src/infra/http/request-helpers';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import {
@@ -125,12 +126,12 @@ export class StaffPasswordService {
 
     await this.rateLimit.hit([
       {
-        key: `spwreset:rl:${phone}:${ctx.ip}`,
+        key: `spwreset:rl:${phone}:${rateLimitKeyIp(ctx.ip)}`,
         limit: 10,
         ttlSeconds: RESET_VERIFY_WINDOW_SECONDS,
       },
       {
-        key: `spwreset:rl:ip:${ctx.ip}`,
+        key: `spwreset:rl:ip:${rateLimitKeyIp(ctx.ip)}`,
         limit: 60,
         ttlSeconds: RESET_VERIFY_WINDOW_SECONDS,
       },
@@ -183,7 +184,7 @@ export class StaffPasswordService {
         ttlSeconds: CHANGE_WINDOW_SECONDS,
       },
       {
-        key: `staff:pwchange:rl:ip:${ctx.ip}`,
+        key: `staff:pwchange:rl:ip:${rateLimitKeyIp(ctx.ip)}`,
         limit: CHANGE_IP_LIMIT,
         ttlSeconds: CHANGE_WINDOW_SECONDS,
       },

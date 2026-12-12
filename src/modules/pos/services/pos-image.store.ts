@@ -29,6 +29,32 @@ export interface StoredImage {
   url: string;
   path: string;
   hash: string;
+  /** Bytes of the picture (counted against the import budget) */
+  size: number;
+}
+
+const DEFAULT_IMAGE_MAX_COUNT = 300;
+const DEFAULT_IMAGE_MAX_TOTAL_MB = 300;
+
+/**
+ * What one menu import may copy: IIKO_IMAGE_MAX_COUNT pictures and IIKO_IMAGE_MAX_TOTAL_MB megabytes (a menu is
+ * the venue's own data: without a ceiling one import could fill the disk). The rest waits for the next import.
+ */
+export function iikoImageBudget(env: Env = process.env): {
+  count: number;
+  bytes: number;
+} {
+  const positive = (raw: string | undefined, fallback: number) => {
+    const n = Number(raw);
+    return Number.isInteger(n) && n > 0 ? n : fallback;
+  };
+  return {
+    count: positive(env.IIKO_IMAGE_MAX_COUNT, DEFAULT_IMAGE_MAX_COUNT),
+    bytes:
+      positive(env.IIKO_IMAGE_MAX_TOTAL_MB, DEFAULT_IMAGE_MAX_TOTAL_MB) *
+      1024 *
+      1024,
+  };
 }
 
 /** IIKO_IMAGE_HOSTS: comma-separated hosts (`img.example.com`) or wildcards (`*.example.com`); empty = any public host. */
@@ -120,7 +146,7 @@ export class PosImageStore {
     mkdirSync(POS_IMAGE_DIR, { recursive: true });
     const path = join(POS_IMAGE_DIR, `${hash}.${ext}`);
     if (!existsSync(path)) await writeFile(path, buf);
-    return { url: path.split('uploads')[1], path, hash };
+    return { url: path.split('uploads')[1], path, hash, size: buf.length };
   }
 
   /** Throws for a hop that must not be requested; true for the trusted origin of tests (no address check). */

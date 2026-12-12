@@ -17,7 +17,8 @@
 #    confirmed, the stop rows keep the whole dish, one row per branch/dish/size is enforced,
 # 7. before $DELIVERY_V2_MIGRATION gives five venues wave 19 delivery rules (only zones, only distance rules,
 #    only a default rule with and without a per-km price, everything together) and checks the venue settings,
-#    the zones and branch.delivery_enabled they become (docs/DELIVERY.md, section 12).
+#    the zones and branch.delivery_enabled they become (docs/DELIVERY.md, section 12),
+# 8. checks that one iiko organization belongs to one live integration (a disconnected one frees it).
 #
 # DATABASE_URL must point at an EMPTY scratch database: the script refuses to run otherwise.
 # Needs psql and the project's dependencies (npx prisma). Exit code 1 on any mismatch.
@@ -364,6 +365,16 @@ must_fail "a second active courier with the same phone"   "insert into courier (
 must_fail "a second active courier with the same Telegram account"   "insert into courier (id, organization_id, name, phone, telegram_user_id, updated_at) values ('00000000-0000-4000-8000-000000000c03', '00000000-0000-4000-8000-000000000001', 'Twin', '+998900000009', 'tg-1', now())"
 "${PSQL[@]}" -c "insert into courier (id, organization_id, name, phone, telegram_user_id, updated_at) values ('00000000-0000-4000-8000-000000000c04', '00000000-0000-4000-8000-000000000001', 'Again', '+998900000002', 'tg-2', now())"
 must_fail "enabling the disabled courier while the one added again is active"   "update courier set is_active = true where id = '00000000-0000-4000-8000-000000000c02'"
+
+echo "== one live integration per iiko organization (20261210090000_pos_external_org_unique)"
+pos_int() { # id organization status external_org_id
+  echo "insert into pos_integration (id, organization_id, status, external_org_id, updated_at) values ('00000000-0000-4000-8000-0000000008$1', '00000000-0000-4000-8000-000000000$2', '$3', 'iiko-dup', now())"
+}
+"${PSQL[@]}" -c "$(pos_int 01 701 draft)"
+must_fail "a second live integration on one iiko organization" "$(pos_int 02 702 draft)"
+"${PSQL[@]}" -c "update pos_integration set status = 'disconnected' where id = '00000000-0000-4000-8000-000000000801'"
+"${PSQL[@]}" -c "$(pos_int 02 702 active)"
+must_fail "a disconnected integration coming back next to a live one"   "update pos_integration set status = 'needs_reconnect' where id = '00000000-0000-4000-8000-000000000801'"
 
 echo "== schema matches the datamodel"
 npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$ROOT/prisma/schema.prisma" --exit-code

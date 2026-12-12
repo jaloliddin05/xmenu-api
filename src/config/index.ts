@@ -9,6 +9,9 @@ const DEFAULT_ACCESS_TOKEN_SECRET = 'defaultAccessTokenSecret';
 
 const MIN_SECRET_LENGTH = 32;
 
+/** Format of JWT_ACCESS_TOKEN_EXPIRATION_TIME: digits and a unit, e.g. 15m, 1h, 7d. */
+const ACCESS_TTL_FORMAT = /^[1-9]\d*[smhd]$/;
+
 /**
  * Startup check (validateEnv): the staff JWT secret falls back to a built-in default for local runs,
  * which production refuses (every owner session would be signed with a secret from this repository),
@@ -28,6 +31,11 @@ export function staffAuthEnvIssues(env: Env = process.env): EnvIssues {
         `JWT_ACCESS_TOKEN_SECRET must be at least ${MIN_SECRET_LENGTH} characters when NODE_ENV=production`,
       );
   }
+  const ttl = env.JWT_ACCESS_TOKEN_EXPIRATION_TIME;
+  if (ttl !== undefined && ttl !== '' && !ACCESS_TTL_FORMAT.test(ttl))
+    errors.push(
+      'JWT_ACCESS_TOKEN_EXPIRATION_TIME must be a number with a unit s, m, h or d (for example 15m)',
+    );
   return { errors, warnings: [] };
 }
 

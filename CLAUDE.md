@@ -27,7 +27,7 @@ Env: см. `.env.example` (полный; тест сверяет его со с�
 `TELEGRAM_API_BASE_URL` (база всех вызовов Bot API, `infra/telegram/telegram-api-url.ts`; фейк в тестах и e2e, в production только
 `https://api.telegram.org`), `IIKO_APP_ID` + `IIKO_CLIENT_SECRET` (приложение интегратора iiko, одно на платформу; без
 них `platform_misconfigured`, `feature: pos`), `IIKO_API_BASE_URL` (`infra/iiko/iiko-api-url.ts`; фейк в тестах, в production
-только `https://` на хосте из `IIKO_OFFICIAL_API_HOSTS`), `IIKO_IMAGE_HOSTS` (хосты фото меню iiko, пусто = любой публичный), `OPS_CHAT_ID`, `ORDER_QUEUES`,
+только `https://` на хосте из `IIKO_OFFICIAL_API_HOSTS`), `IIKO_IMAGE_HOSTS` (хосты фото меню iiko, пусто = любой публичный; в production пустое значение даёт предупреждение при старте), `IIKO_IMAGE_MAX_COUNT` + `IIKO_IMAGE_MAX_TOTAL_MB` (потолок фото на один импорт меню, по 300; остальное ждёт следующего импорта), `OPS_CHAT_ID`, `ORDER_QUEUES`,
 `ORDER_ACTIVE_LIMIT_PER_CUSTOMER` + `ORDER_HOURLY_LIMIT_PER_CUSTOMER` (лимиты заказов гостя), `PAYMENT_FAILED_TTL_HOURS` (через сколько часов брошенный `payment_failed` отменяется, 24), `REFUND_RETRY_DELAYS_SECONDS` + `REFUND_REMINDER_SECONDS` + `REFUND_SWEEP_SECONDS` + `REFUND_STALE_SECONDS` (паузы повторов возврата Click, напоминание и подметальщик; по умолчанию 2/5/10/13 минут, 24 ч, 15 и 45 минут, сокращает только стек e2e), `PAYME_CABINET_URL` (ссылка на кабинет Payme в чате филиала, пусто = без ссылки), `ORDER_PII_RETENTION_DAYS` + `APPLICATION_RETENTION_DAYS` (сроки хранения ПДн, по 365), `SMS_DAILY_LIMIT_PLATFORM` +
 `SMS_DAILY_LIMIT_TENANT` (суточные потолки SMS, в production обязательны), `DEVSMS_API_KEY` + `DEVSMS_BASE_URL` +
 `DEVSMS_WEBHOOK_SECRET` + `SMS_BALANCE_ALERT_THRESHOLD` (провайдер devsms, раздел «SMS»), `SWAGGER_ENABLED`,
@@ -354,7 +354,7 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   обычный импорт строки без связи не трогает. Пока интеграция работает, создание блюд, категорий и групп допов
   отвечает `409 pos_menu_locked` (`assertPosMenuOpen` в `product/services/pos-managed.ts`). Размеры → обязательная
   группа «Размер» (`size_group`/`size`). Фото `PosImageStore` (файл по sha256 в `uploads/image/products/pos`;
-  `FileService.removeFile` не удаляет файл с диска, пока на путь ссылается другая строка). Адрес фото из меню
+  `FileService.removeFile` и замена фото при импорте не удаляют файл с диска, пока на путь ссылается другая строка; замененное фото iiko стирается с диска после коммита импорта). Адрес фото из меню
   заведения не доверяется (SSRF): редиректы вручную с проверкой каждого шага, `IIKO_IMAGE_HOSTS`, только публичные IP
   (`isPublicAddress` в `infra/http/internal-request.ts`; имя проверяет `publicOnlyLookup` из `infra/http/public-lookup.ts`
   в агенте, соединение идёт на проверенный адрес), прокси из окружения выключен. Новый исходящий запрос по адресу
@@ -803,6 +803,7 @@ Asia/Tashkent. `SMS_PROVIDER` отдаёт `BudgetedSmsProvider` поверх в
   транзакции с `FOR UPDATE` строки заведения; ночной импорт iiko (`pos-menu-<id>`) снимается после коммита.
 
 ## Лимиты публичных POST
+Ключ любого лимита по IP строит `rateLimitKeyIp` (`infra/http/request-helpers.ts`): IPv4 как есть, IPv6 по /64 (один абонент владеет всей /64); в журналы и сессии идёт полный адрес `ctx.ip`. Новый лимит по IP берёт `rateLimitKeyIp(ip)`, не сырой адрес.
 `PublicRateLimitGuard` (`infra/http/public-rate-limit.ts`, глобальный `APP_GUARD`): POST к `@Public()` маршрутам по IP через
 `RateLimitService`; `@PublicRateLimit` добавляет строже (`/application`), `@SkipPublicRateLimit` снимает (вебхуки Click,
 Payme, Telegram). Новый публичный POST с `@Public()` попадает под общий лимит сам; вебхук провайдера пометь Skip.

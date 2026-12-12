@@ -9,7 +9,7 @@ import type { Request } from 'express';
 import { PUBLIC_KEY } from 'src/modules/auth/decorators/public.decorator';
 import { RateLimitService } from 'src/modules/auth/services/rate-limit.service';
 import type { RateRule } from 'src/modules/auth/services/rate-limit.service';
-import { requestCtx } from './request-helpers';
+import { rateLimitKeyIp, requestCtx } from './request-helpers';
 
 const num = (v: string | undefined, d: number) =>
   Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d;
@@ -67,7 +67,7 @@ export class PublicRateLimitGuard implements CanActivate {
     if (this.reflector.getAllAndOverride<boolean>(SKIP_KEY, targets))
       return true;
 
-    const { ip } = requestCtx(req);
+    const ip = rateLimitKeyIp(requestCtx(req).ip);
     const general = publicPostRate();
     const rules: RateRule[] = [{ key: `pubpost:all:${ip}`, ...general }];
     const extra = this.reflector.getAllAndOverride<

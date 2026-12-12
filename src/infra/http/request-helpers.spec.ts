@@ -2,6 +2,7 @@ import {
   acceptedLanguages,
   isLang,
   pickTranslation,
+  rateLimitKeyIp,
   resolveLang,
 } from './request-helpers';
 
@@ -101,5 +102,31 @@ describe('isLang', () => {
   it('accepts only ru, uz and en', () => {
     expect(['ru', 'uz', 'en'].every(isLang)).toBe(true);
     expect([' ru', 'RU', 'kk', '', null, 1].some(isLang)).toBe(false);
+  });
+});
+
+describe('rateLimitKeyIp', () => {
+  it.each([
+    ['', ''],
+    ['203.0.113.7', '203.0.113.7'],
+    ['::ffff:203.0.113.7', '203.0.113.7'],
+    ['2001:db8:1:2:3:4:5:6', '2001:db8:1:2::/64'],
+    ['2001:db8:1:2:ffff:ffff:ffff:ffff', '2001:db8:1:2::/64'],
+    ['2001:DB8:1:2::1', '2001:db8:1:2::/64'],
+    ['2001:db8::1', '2001:db8:0:0::/64'],
+    ['::1', '0:0:0:0::/64'],
+    ['fe80::1%eth0', 'fe80:0:0:0::/64'],
+    ['64:ff9b::203.0.113.7', '64:ff9b:0:0::/64'],
+  ])('%s -> %s', (ip, key) => {
+    expect(rateLimitKeyIp(ip)).toBe(key);
+  });
+
+  it('puts two addresses of one /64 on one key and different /64 apart', () => {
+    expect(rateLimitKeyIp('2001:db8:aa:bb::1')).toBe(
+      rateLimitKeyIp('2001:db8:aa:bb:1234::9'),
+    );
+    expect(rateLimitKeyIp('2001:db8:aa:bb::1')).not.toBe(
+      rateLimitKeyIp('2001:db8:aa:bc::1'),
+    );
   });
 });

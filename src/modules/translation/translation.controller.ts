@@ -13,6 +13,7 @@ import { TranslationDto } from './dto';
 import { RateLimitService } from '../auth/services/rate-limit.service';
 import { translationIpRate, translationRate } from './translation.limits';
 import {
+  rateLimitKeyIp,
   requestCtx,
   requireStaffOrganizationId,
   type StaffRequest,
@@ -45,7 +46,10 @@ export class TranslationController {
     const ipRate = translationIpRate();
     await this.rateLimit.hit([
       { key: `translation:user:${userId}`, limit, ttlSeconds },
-      { key: `translation:ip:${requestCtx(req).ip}`, ...ipRate },
+      {
+        key: `translation:ip:${rateLimitKeyIp(requestCtx(req).ip)}`,
+        ...ipRate,
+      },
     ]);
     return await this.translationService.translate(
       data.text,

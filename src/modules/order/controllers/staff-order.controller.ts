@@ -33,6 +33,7 @@ import {
   ManualRefundDto,
   RejectOrderDto,
   SetOrderStatusDto,
+  StaffOrderListQueryDto,
 } from '../dto/staff-order.dto';
 import { OrderBoardDto } from '../dto/order-board.dto';
 import { OrderBoardService } from '../services/order-board.service';
@@ -58,47 +59,8 @@ export class StaffOrderController {
     summary: "Buyurtmalar ro'yxati (yangilari birinchi, cursor pagination)",
   })
   @ApiOkResponse({ type: StaffOrderListDto })
-  @ApiQuery({
-    name: 'status',
-    required: false,
-    description: 'Vergul bilan: pending_acceptance,accepted',
-  })
-  @ApiQuery({ name: 'branchId', required: false })
-  @ApiQuery({ name: 'courierId', required: false })
-  @ApiQuery({
-    name: 'unassigned',
-    required: false,
-    description: 'true: delivery orders accepted or ready without a courier',
-  })
-  @ApiQuery({
-    name: 'posState',
-    required: false,
-    description:
-      'Comma-separated states of the transfer to iiko: failed,needs_street (docs/API.md, "Передача заказа в iiko")',
-  })
-  @ApiQuery({
-    name: 'finished',
-    required: false,
-    enum: ['today'],
-    description:
-      'today: only orders that reached a final status today (Asia/Tashkent), each by its own moment (finishedAt); with status, only those final statuses',
-  })
-  @ApiQuery({ name: 'cursor', required: false })
-  @ApiQuery({ name: 'limit', required: false })
-  list(
-    @Req() req: StaffRequest,
-    @Query('status') status?: string,
-    @Query('branchId') branchId?: string,
-    @Query('courierId') courierId?: string,
-    @Query('unassigned') unassigned?: string,
-    @Query('posState') posState?: string,
-    @Query('finished') finished?: string,
-    @Query('cursor') cursor?: string,
-    @Query('limit') limit?: string,
-  ) {
-    if (finished !== undefined && finished !== 'today')
-      throw fieldError('finished', 'is_in', 'finished must be today');
-    const statuses = (status ?? '')
+  list(@Req() req: StaffRequest, @Query() q: StaffOrderListQueryDto) {
+    const statuses = (q.status ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter((s): s is OrderStatusName =>
@@ -106,16 +68,16 @@ export class StaffOrderController {
       );
     return this.staff.list(requireStaffOrganizationId(req), {
       statuses,
-      branchId,
-      courierId,
-      unassigned: unassigned === 'true',
-      posStates: (posState ?? '')
+      branchId: q.branchId,
+      courierId: q.courierId,
+      unassigned: q.unassigned === 'true',
+      posStates: (q.posState ?? '')
         .split(',')
         .map((s) => s.trim())
         .filter((s) => (POS_ORDER_STATES as readonly string[]).includes(s)),
-      finished,
-      cursor,
-      limit: limit ? Number(limit) : undefined,
+      finished: q.finished,
+      cursor: q.cursor,
+      limit: q.limit,
     });
   }
 
