@@ -18,7 +18,9 @@
 # 7. before $DELIVERY_V2_MIGRATION gives five venues wave 19 delivery rules (only zones, only distance rules,
 #    only a default rule with and without a per-km price, everything together) and checks the venue settings,
 #    the zones and branch.delivery_enabled they become (docs/DELIVERY.md, section 12),
-# 8. checks that one iiko organization belongs to one live integration (a disconnected one frees it).
+# 8. before $COURIER_ACTIVE_MIGRATION inserts an active and a disabled courier with one phone and Telegram account,
+#    then checks both survive and the phone and Telegram account are unique among the active couriers only,
+# 9. checks that one iiko organization belongs to one live integration (a disconnected one frees it).
 #
 # DATABASE_URL must point at an EMPTY scratch database: the script refuses to run otherwise.
 # Needs psql and the project's dependencies (npx prisma). Exit code 1 on any mismatch.
