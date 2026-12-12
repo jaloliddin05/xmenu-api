@@ -4723,7 +4723,7 @@
             "name": "status",
             "required": false,
             "in": "query",
-            "description": "Vergul bilan: pending_acceptance,accepted",
+            "description": "Comma-separated: pending_acceptance,accepted (unknown names are ignored)",
             "schema": {
               "type": "string"
             }
@@ -4733,6 +4733,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -4741,6 +4742,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -4768,17 +4770,19 @@
             "in": "query",
             "description": "today: only orders that reached a final status today (Asia/Tashkent), each by its own moment (finishedAt); with status, only those final statuses",
             "schema": {
+              "type": "string",
               "enum": [
                 "today"
-              ],
-              "type": "string"
+              ]
             }
           },
           {
             "name": "cursor",
             "required": false,
             "in": "query",
+            "description": "id of the last order of the previous page",
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -4786,8 +4790,11 @@
             "name": "limit",
             "required": false,
             "in": "query",
+            "description": "Page size, 30 when omitted",
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
             }
           }
         ],
@@ -7627,31 +7634,6 @@
         "tags": [
           "Health"
         ]
-      }
-    },
-    "/file/upload": {
-      "post": {
-        "operationId": "FileController_uploadFile",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          },
-          "default": {
-            "description": "Error: one shape for every endpoint (docs/ERRORS.md)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "File"
-        ],
-        "x-permission": "profile"
       }
     },
     "/health": {

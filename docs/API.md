@@ -276,7 +276,7 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | Право | Что открывает | Владелец | Оператор |
 |---|---|---|---|
 | `account` | свой вход: `GET /user/me`, смена пароля, сессии | ✓ | ✓ |
-| `profile` | свой профиль: `PUT /user/:id` (только свой id), `POST /file/upload` | ✓ | ✓ |
+| `profile` | свой профиль: `PUT /user/:id` (только свой id) | ✓ | ✓ |
 | `orders` | заказы: список, карточка, принять, отклонить, статусы, отмена с причиной | ✓ | ✓ |
 | `couriers`, `shifts` | список курьеров (для назначения) и смены со сверкой (раздел «Курьеры») | ✓ | ✓ |
 | `couriers.manage` | курьеры: добавление, правка, приглашение, отключение | ✓ | — |
@@ -376,7 +376,6 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | GET | `/delivery/regions/{code}` | `venue` |  |  | ✓ | — |
 | GET | `/events/staff` | `orders` |  |  | ✓ | ✓ |
 | GET | `/external-services` | `orders` |  |  | ✓ | ✓ |
-| POST | `/file/upload` | `profile` |  |  | ✓ | ✓ |
 | DELETE | `/integrations/iiko` | `venue` |  | step-up | ✓ | — |
 | GET | `/integrations/iiko` | `venue` |  |  | ✓ | — |
 | POST | `/integrations/iiko/checks` | `venue` |  |  | ✓ | — |
@@ -1892,7 +1891,7 @@ miniapp_required` / `miniapp_init_data_invalid`, «Mini App и режимы до
 | `GET /integrations/iiko` | `200` статус (ниже); без интеграции и после отключения `connected: false`, `status: null`, `steps: null` |
 | `PUT /integrations/iiko/key { apiKey }` | `200` статус + `organizations: [{ id, name }]`. Ключ проверяется получением маркера; при одной организации она выбирается сразу. Повторный ввод заменяет ключ; у `needs_reconnect` рабочий ключ возвращает `active` и снимает тревогу `key_revoked`; после отключения шаги начинаются заново (`draft`) |
 | `GET /integrations/iiko/organizations` | `200 { organizations }` |
-| `PUT /integrations/iiko/organization { externalOrgId }` | `200` статус; способ адреса организации читается сразу (`addressFormat`). Смена организации сбрасывает связи; у включённой интеграции смена запрещена (`pos_links_invalid`, поле `externalOrgId`, `disconnect_first`) |
+| `PUT /integrations/iiko/organization { externalOrgId }` | `200` статус; способ адреса организации читается сразу (`addressFormat`). Смена организации сбрасывает связи; у включённой интеграции смена запрещена (`pos_links_invalid`, поле `externalOrgId`, `disconnect_first`). Организация iiko, уже подключённая у другого заведения (интеграция не `disconnected`), отвечает `422 pos_links_invalid`, поле `externalOrgId`, код `organization_in_use` (частичный уникальный индекс, гонка двух запросов даёт тот же ответ) |
 | `GET /integrations/iiko/dictionaries` | `200 { terminalGroups: [{ id, name, isAlive }], paymentTypes: [{ id, name, kind }], externalMenus: [{ id, name }], priceCategories: [{ id, name }], serviceItems: [{ itemId, name, sizes: [{ id, name }], openPrice }] }`. Пустой `externalMenus`: в iiko нет внешнего меню, дашборд показывает инструкцию по настройке. `serviceItems` (кандидаты для «Доставки») пусты, пока не выбрано внешнее меню |
 | `PUT /integrations/iiko/links` | `200` статус. Тело: `{ externalMenuId, priceCategoryId?, branches: [{ branchId, terminalGroupId, priceCategoryId? }], payments: [{ method: cash \| card \| online, paymentTypeId }], deliveryItem?: { itemId, sizeId? } }`; заменяет все связи |
 | `POST /integrations/iiko/menu/preview` | `200 { pairs: [{ productId, productTitle, itemId, itemName, byName }], newItems: [{ itemId, name }], unmatched: [{ productId, title }] }` |
@@ -1978,7 +1977,8 @@ menuImportedAt, menuImportError, stopListUpdatedAt, enabledAt }`.
   скачивается повторно; фото, загруженное владельцем, важнее фото iiko. Неудачное фото пропускается.
 - Адрес фото приходит из меню заведения, поэтому не доверяется: https в production, хост из `IIKO_IMAGE_HOSTS` (если
   список задан), только публичные IP (не приватные, не loopback, не link-local и метаданные облака, не CGNAT, не
-  multicast; IPv4 внутри IPv6 проверяется как IPv4): IP-адрес в ссылке проверяется до запроса, имя после DNS (все
+  multicast, не диапазоны документации, тестов и особого назначения, не IPv6-формы с вшитым IPv4: NAT64 `64:ff9b::/96`,
+  6to4 `2002::/16`, `::a.b.c.d`; IPv4 внутри `::ffff:` проверяется как IPv4): IP-адрес в ссылке проверяется до запроса, имя после DNS (все
   адреса ответа, соединение идёт на проверенный). Редиректы до 3, каждый проверяется заново. Вне production фото с
   того же адреса, что `IIKO_API_BASE_URL` (фейк iiko тестов на loopback), проверку IP пропускают; в production нет.
 - Имя изменилось в iiko: перевод на языке iiko перезаписывается, остальные переводы получают `stale: true` («перевод
@@ -2149,7 +2149,7 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 
 ## Загрузка файлов, перевод, заявки, фильтр блюд
 
-- `POST /file/upload` (multipart, поле `file`): только с токеном владельца. Принимаются JPEG, PNG, GIF, WebP;
+- Загрузки изображений (отдельного маршрута `POST /file/upload` нет: он создавал файл без владельца, который никто не чистил). Принимаются JPEG, PNG, GIF, WebP;
   тип определяется по содержимому, а не по имени и MIME. SVG и всё остальное: `400`. Размер ограничен `UPLOAD_MAX_BYTES`
   (по умолчанию 5 МБ): больше → `413`. Файл пишется на диск под случайным именем с расширением по типу и только после
   проверок. Те же правила действуют для логотипа и баннера (`PUT /organization/:id`), фото блюд (`POST/PATCH /product…`)
