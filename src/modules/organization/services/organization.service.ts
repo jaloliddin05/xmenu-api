@@ -75,7 +75,7 @@ export class OrganizationService {
       })
     )?.organization;
 
-    const type = parseOrganizationType(data.type as string);
+    const type = parseOrganizationType(data.type);
     const slug = await this.generateUniqueSlug(data.name, existingOrg?.id, tx);
 
     // 🔁 agar organization allaqachon bor bo‘lsa — update qilamiz
@@ -83,7 +83,7 @@ export class OrganizationService {
       const updatedOrg = await db.organization.update({
         where: { id: existingOrg.id },
         data: {
-          ...data,
+          name: data.name,
           slug,
           type,
           // A row left by the old signup flow may predate the settings tables
@@ -104,7 +104,7 @@ export class OrganizationService {
     // 🌍 organization yaratilganda 3 tilda translation create qilish
     const organization = await db.organization.create({
       data: {
-        ...data,
+        name: data.name,
         slug,
         type,
         members: {
@@ -218,17 +218,22 @@ export class OrganizationService {
       assertOwnTranslations(own, data.translations);
     }
 
-    const files: { logo_id?: string; banner_id?: string } = {};
+    // Named columns only: a body never reaches Prisma as is (a nested relation input wrote into other venues, B-01)
+    const fields: Prisma.organizationUncheckedUpdateInput = {
+      name: data.name,
+      slug: data.slug,
+      type: data.type ? parseOrganizationType(data.type) : undefined,
+    };
 
     // 1️⃣ logo va banner
     if (logo) {
       const newLogo = await this.updateImage(logo, id, 'logo');
-      files.logo_id = newLogo.id;
+      fields.logo_id = newLogo.id;
     }
 
     if (banner) {
       const newBanner = await this.updateImage(banner, id, 'banner');
-      files.banner_id = newBanner.id;
+      fields.banner_id = newBanner.id;
     }
 
     // 2️⃣ mavjud organization ni topamiz
@@ -239,9 +244,6 @@ export class OrganizationService {
       throw new AppException('not_found', {
         message: 'Organization not found',
       });
-
-    // 3️⃣ type ni moslashtirish
-    if (data.type) data.type = parseOrganizationType(data.type);
 
     if (
       data.slug !== undefined &&
@@ -264,14 +266,11 @@ export class OrganizationService {
       }
     }
 
-    delete data.translations;
-
     // 5️⃣ asosiy organization yangilash
     try {
       await this.prismaService.organization.update({
         where: { id },
-        // `data` is the update DTO (it also types relations the owner API never sets here)
-        data: { ...data, ...files } as Prisma.organizationUncheckedUpdateInput,
+        data: fields,
         include: { logo: true, banner: true },
       });
     } catch (e) {

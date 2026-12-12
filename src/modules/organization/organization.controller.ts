@@ -15,10 +15,12 @@ import {
 import {
   ApiBody,
   ApiConsumes,
+  ApiExtraModels,
   ApiOkResponse,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import { OrganizationService } from './services/organization.service';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
@@ -38,6 +40,7 @@ import { StaffAccess } from 'src/modules/auth/access/staff-access.decorator';
 import { StepUp } from 'src/modules/auth/step-up/step-up.decorator';
 
 @ApiTags('Organization')
+@ApiExtraModels(UpdateOrganizationDto)
 @Controller('organization')
 export class OrganizationController {
   constructor(private readonly organizationService: OrganizationService) {}
@@ -99,6 +102,21 @@ export class OrganizationController {
   @Put('/:id')
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Method: updating organization' })
+  // Pictures are file parts only; a text field `logo` or `banner` is an unknown field (400)
+  @ApiBody({
+    schema: {
+      allOf: [
+        { $ref: getSchemaPath(UpdateOrganizationDto) },
+        {
+          type: 'object',
+          properties: {
+            logo: { type: 'string', format: 'binary' },
+            banner: { type: 'string', format: 'binary' },
+          },
+        },
+      ],
+    },
+  })
   @UseInterceptors(
     FileFieldsInterceptor(
       [

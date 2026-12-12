@@ -14,7 +14,14 @@ import {
 } from '@nestjs/common';
 import { UserService } from './user.service';
 import { UpdateUserDto } from './dto';
-import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBody,
+  ApiConsumes,
+  ApiExtraModels,
+  ApiOperation,
+  ApiTags,
+  getSchemaPath,
+} from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   MulterStorage,
@@ -36,6 +43,7 @@ export function assertSelf(
 }
 
 @ApiTags('User')
+@ApiExtraModels(UpdateUserDto)
 @Controller('user')
 export class UserController {
   constructor(private readonly userService: UserService) {}
@@ -52,6 +60,18 @@ export class UserController {
   @Put('/:id')
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Method: updating user' })
+  // The picture is a file part only; a text field `avatar` is an unknown field (400)
+  @ApiBody({
+    schema: {
+      allOf: [
+        { $ref: getSchemaPath(UpdateUserDto) },
+        {
+          type: 'object',
+          properties: { avatar: { type: 'string', format: 'binary' } },
+        },
+      ],
+    },
+  })
   @UseInterceptors(
     FileInterceptor('avatar', {
       storage: MulterStorage('uploads/image/profile'),

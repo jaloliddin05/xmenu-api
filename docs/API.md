@@ -2155,6 +2155,11 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
   проверок. Те же правила действуют для логотипа и баннера (`PUT /organization/:id`), фото блюд (`POST/PATCH /product…`)
   и аватара (`PUT /user/:id`). На запрос: файлов не больше, чем у маршрута (1, логотип и баннер 2, фото блюда 10),
   текстовых полей до 20, поле до 64 КБ; сверх этого `400 bad_request` (размер файла `413 payload_too_large`).
+- Картинка приходит только частью multipart с файлом (`avatar` в `PUT /user/:id`, `logo` и `banner` в
+  `PUT /organization/:id`, `images` в `PATCH /product/:id/images`). Одноимённое текстовое поле или ключ в JSON (в том
+  числе вложенный объект вроде `avatar[update][path]`) не принимается: `400 validation_error`, `fields[].code =
+  unknown_field`. Путь файла на диске клиент не задаёт никогда; удаляется с диска только файл внутри каталога загрузок
+  (аудит B-01, `audit/FIX-B01.md`).
 - Файлы отдаются с `X-Content-Type-Options: nosniff`; всё, что не изображение, отдаётся как `attachment` с
   `Content-Security-Policy: sandbox`. Несуществующий файл: обычный `404` без пути на диске.
 - `POST /translation`: только с токеном владельца. Лимит на пользователя: `TRANSLATION_RATE_LIMIT` запросов за
