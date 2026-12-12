@@ -7649,17 +7649,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "isActive": {
-                    "type": "boolean",
-                    "example": true,
-                    "description": "Set true to activate, false to deactivate category"
-                  }
-                },
-                "required": [
-                  "is_active"
-                ]
+                "$ref": "#/components/schemas/SetActiveDto"
               }
             }
           }
@@ -8306,17 +8296,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "isActive": {
-                    "type": "boolean",
-                    "example": true,
-                    "description": "Set true to activate, false to deactivate product"
-                  }
-                },
-                "required": [
-                  "is_active"
-                ]
+                "$ref": "#/components/schemas/SetActiveDto"
               }
             }
           }
@@ -16645,6 +16625,19 @@
             }
           }
         }
+      },
+      "SetActiveDto": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "example": true,
+            "description": "true shows the item in the menu, false hides it"
+          }
+        },
+        "required": [
+          "is_active"
+        ]
       },
       "MoveCategoryDto": {
         "type": "object",

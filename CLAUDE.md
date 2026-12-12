@@ -816,7 +816,8 @@ CORS `origin: true` оставлен осознанно, обоснование 
 - Новые эндпоинты с DTO и Swagger; изменение контракта обновляет `docs/*_API.md` в том же коммите.
 - DTO и тело запроса не раскладываются в `prisma.*.create/update/upsert` (`...dto`, `data: dto`, приведение к
   `Prisma.*Input`): `data` собирается явным списком полей (аудит B-01: вложенный ввод связи писал в чужое заведение).
-  У каждого свойства DTO есть проверка типа, одного `@IsOptional()` мало (`infra/validators/dto-fields.spec.ts`);
+  У каждого свойства DTO есть проверка типа, одного `@IsOptional()` мало; массив или объект DTO-класса проверяется
+  поэлементно (`@ValidateNested` + `@Type`, тип элемента тест читает из исходника; `infra/validators/dto-fields.spec.ts`);
   файл приходит только через `@UploadedFile(s)`, в DTO его поля нет, Swagger описывает его `@ApiBody`.
 - Путь файла на диске задаёт только multer (или `PosImageStore`); `FileService.deleteFileWithFs` удаляет только
   обычный файл внутри `uploads/` (без выхода `..` и symlink наружу).

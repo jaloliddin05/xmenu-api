@@ -2202,6 +2202,12 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
   `dashboard`, `admin`, `staging` и др.: slug становится поддоменом `{slug}.xmenu.uz`); иначе `400 invalid_slug` (`check-slug`) или `400 validation_error` с полем `slug` (смена). Занят другим заведением → `409 slug_taken`.
 - `/category/for-select/:organizationId`: только свой id. В `POST /category` (`organization_id`) и
   `PATCH /category/index` (`organizationId`) эти поля необязательны и должны совпадать со своей организацией.
+- Границы данных меню (`product/dto/menu-limits.ts`), нарушение → `400 validation_error` с полем: цены блюд и допов
+  целые 0…100 000 000; переводы блюд, допов и категорий поэлементно: `lang` из `ru`, `uz`, `en`, название непустое до
+  120 символов, описание до 2000, в списке не больше 3 элементов, неизвестное поле внутри перевода → 400 (например
+  `translations[0].lang`). В переводах категорий `id` и `stale` принимаются и не читаются (перевод ищется по `lang`).
+- `PATCH /category/:id/activate` и `PATCH /product/:id/activate`: тело ровно `{ "is_active": true | false }`;
+  строка, объект или лишнее поле → `400 validation_error` (раньше доходило до базы и давало `500`).
 - `POST /additional-product/group`: `product_id` необязателен (группа создаётся до блюда и привязывается через
   `additional_product_group_ids` в `POST /product`); группа принадлежит организации, которая её создала.
 
