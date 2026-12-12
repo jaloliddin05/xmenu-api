@@ -287,8 +287,12 @@ export class PaymeProtocol {
 
     // Buyurtma bu orada bekor bo'lgan bo'lsa pul olinmaydi.
     const order = await this.store.findOrder(tx.orderId);
-    if (!order || !order.payable)
+    if (!order || !order.payable) {
+      // A parallel PerformTransaction of this transaction moved the order on: the same answer (audit B-02)
+      const fresh = await this.store.findTx(tx.id);
+      if (fresh?.state === 2) return this.performResult(fresh);
       throw new PaymeRpcError(PAYME_ERROR.CANT_PERFORM);
+    }
 
     return this.performResult(await this.store.performTx(tx, this.now()));
   }

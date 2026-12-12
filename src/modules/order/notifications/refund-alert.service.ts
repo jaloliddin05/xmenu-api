@@ -7,9 +7,20 @@ import { OpsNotifierService } from './ops-notifier.service';
 import { RestaurantNotifierService } from './restaurant-notifier.service';
 
 /**
+ * Refunds the platform ops chat hears of too: Click did not answer, or there was nothing to call (a paid order
+ * without a paid payment row, the keys or the payment id; audit B-02). The other reasons are the venue's own
+ * business (Payme cabinet, Click refused on its terms).
+ */
+const OPS_TEXT: Partial<Record<string, string>> = {
+  retries_exhausted: 'Click refund failed after retries',
+  provider_unknown:
+    'Refund has nothing to call (no paid payment, provider keys or payment id)',
+};
+
+/**
  * A refund waits for a person (payment_status = refund_manual, docs/PAYMENTS.md, 4.5): the branch chat and the
  * staff web push hear it, then once a day while it still waits; the platform ops chat gets a copy when Click
- * retries ran out. Only the order number and the sum, never guest data. Never throws.
+ * retries ran out or there was nothing to call. Only the order number and the sum, never guest data. Never throws.
  */
 @Injectable()
 export class RefundAlertService {
@@ -60,12 +71,13 @@ export class RefundAlertService {
           ),
       ],
     ];
-    if (reminder === 0 && reason === 'retries_exhausted')
+    const opsText = reminder === 0 ? OPS_TEXT[reason] : undefined;
+    if (opsText)
       steps.push([
         'ops',
         () =>
           this.ops.alert(
-            `Click refund failed after retries: venue "${order.organization.name}", order #${order.number}, ${order.total} UZS. The venue returns the money by hand.`,
+            `${opsText}: venue "${order.organization.name}", order #${order.number}, ${order.total} UZS. The venue returns the money by hand.`,
           ),
       ]);
     steps.push([

@@ -65,6 +65,24 @@ describe('RefundAlertService', () => {
     );
   });
 
+  it('nothing to call (a paid order without a paid payment, audit B-02): the ops chat gets a copy too', async () => {
+    const s = setup(waiting('provider_unknown'));
+    await s.service.refundManual('o1');
+    expect(s.ops.alert).toHaveBeenCalledWith(
+      expect.stringContaining('Refund has nothing to call'),
+    );
+    expect(s.ops.alert).toHaveBeenCalledWith(
+      expect.stringContaining('order #1042, 125000 UZS'),
+    );
+  });
+
+  it('Click refused on its terms: the venue hears it, the ops chat does not', async () => {
+    const s = setup(waiting('provider_rejected'));
+    await s.service.refundManual('o1');
+    expect(s.restaurant.alertRefundManual).toHaveBeenCalled();
+    expect(s.ops.alert).not.toHaveBeenCalled();
+  });
+
   it('a reminder repeats chat and push and schedules the next; the ops copy is not repeated', async () => {
     const s = setup(waiting('retries_exhausted'));
     await s.service.refundManual('o1', 2);

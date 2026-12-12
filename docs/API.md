@@ -791,7 +791,8 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 
 - `refund_manual` — деньги не вернулись сами, нужен человек; `refund.manualReason`: `payme_cabinet` (Payme: возврат
   только из кабинета Payme Business), `provider_rejected` (Click отказал по условиям), `retries_exhausted` (Click не
-  ответил за все повторы), `provider_unknown` (нечего вызывать: нет ключей или id платежа);
+  ответил за все повторы), `provider_unknown` (нечего вызывать: нет ключей, id платежа или ни одной оплаты `paid` у
+  заказа; такой заказ никогда не помечается `refunded` сам);
 - `refunded` — `refund.source`: `provider` (reversal Click, `CancelTransaction` Payme) или `manual` (отметил
   сотрудник: `refundedByStaffId`, `note` до 200 символов, без данных гостя), `refundedAt`;
 - `refund.providerConfirmedAt` — Payme подтвердил возврат (`CancelTransaction`); у возврата, отмеченного вручную
@@ -849,6 +850,13 @@ validation_error`, поле `reason`, код `required`), `refund` по умол
 Выключенный Payme (`is_enabled = false`) по-прежнему принимает `CancelTransaction` и `CheckTransaction` своими
 ключами: это отмена и проверка уже принятых платежей; остальные методы отвечают как при неверном пароле.
 
+**Повторы и гонки вебхуков оплаты.** Оплата, ставшая `paid`, вебхуком больше не отменяется: Click Complete
+перечитывает платёж под блокировкой заказа и самого платежа (`SELECT … FOR UPDATE`), отменяет только платёж в
+`created`. Повторный (в том числе одновременный) Complete уже оплаченного платежа отвечает так же, как первый: `error: 0`
+и тот же `merchant_confirm_id` (не `-4`: любая ошибка на Complete для Click значит «не оплачено»); Prepare по
+оплаченному заказу по-прежнему `-4`. Повторный (и одновременный) `PerformTransaction` Payme отвечает результатом
+первого (`state 2`, тот же `perform_time`). Заказ переходит в `pending_acceptance` один раз.
+
 Второй `CreateTransaction` по заказу с открытой транзакцией → `-31008` (страница песочницы Payme). Повтор оплаты
 (`POST /orders/{id}/payment/retry`) закрывает открытую транзакцию прошлой попытки у себя: `state -1`, `reason 4`;
 `CheckTransaction` отдаёт это состояние.
@@ -863,7 +871,7 @@ validation_error`, поле `reason`, код `required`), `refund` по умол
 **Уведомления** о `refund_manual` (без данных гостя: номер заказа и сумма): в чат филиала заказа (платформенный бот,
 что делать простыми словами) и web push (`event: refund_manual`, «№N: нужен возврат S»); повтор раз в сутки, пока
 оплата в `refund_manual` (одно отложенное задание `reminder` в очереди `order-refunds`, оно перечитывает статус и
-ставит следующее); копия в ops-чат платформы при `retries_exhausted`. У `payme_cabinet` в чате ссылка на кабинет
+ставит следующее); копия в ops-чат платформы при `retries_exhausted` и `provider_unknown`. У `payme_cabinet` в чате ссылка на кабинет
 Payme Business, только если задан `PAYME_CABINET_URL`.
 
 Гостю о возврате: бот заведения (Mini App) и таймлайн заказа (сайт). В боте: сообщение об отмене (и о возврате в

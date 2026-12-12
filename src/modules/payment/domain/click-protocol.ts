@@ -95,6 +95,8 @@ export interface ClickPayment {
   status: 'created' | 'paid' | 'cancelled' | 'refunded' | 'failed';
 }
 
+export type ClickPaidResult = 'paid' | 'already_paid' | 'cancelled';
+
 export interface ClickStore {
   findOrder(orderId: string): Promise<ClickOrder | null>;
   findPaymentBySeq(seq: number): Promise<ClickPayment | null>;
@@ -106,11 +108,12 @@ export interface ClickStore {
     paydocId: string | undefined,
   ): Promise<ClickPayment>;
   /**
-   * To'lovni "paid" qiladi va buyurtmani pending_acceptance ga o'tkazadi (bitta
-   * tranzaksiyada, buyurtma qatori bloklangan holda). Buyurtma shu orada bekor
-   * bo'lgan bo'lsa pul olinmaydi: to'lov bekor qilinadi va false qaytadi.
+   * Pays the payment and moves the order to pending_acceptance in one transaction, with the order and the payment
+   * rows locked; the payment's status is read again under the lock. `already_paid`: a parallel Complete paid it
+   * first (nothing changes). `cancelled`: the payment is dead, or the order no longer waits for a Click payment
+   * (then the payment is cancelled, only from `created`; no money is taken).
    */
-  markPaid(payment: ClickPayment): Promise<boolean>;
+  markPaid(payment: ClickPayment): Promise<ClickPaidResult>;
   markCancelled(payment: ClickPayment, reason: string): Promise<void>;
 }
 
@@ -219,11 +222,10 @@ export class ClickProtocol {
       return reply(CLICK_ERROR.TRANSACTION_NOT_FOUND);
     }
 
-    // Takror complete — natija o'zgarmaydi (idempotent).
-    if (payment.status === 'paid')
-      return reply(CLICK_ERROR.ALREADY_PAID, {
-        merchant_confirm_id: payment.seq,
-      });
+    // A repeated Complete of a paid payment answers as the first one did (idempotent): Click repeats Complete when
+    // it got no answer, and any error to a Complete means "not paid" to it (audit B-02)
+    const paid = reply(CLICK_ERROR.OK, { merchant_confirm_id: payment.seq });
+    if (payment.status === 'paid' || payment.status === 'refunded') return paid;
     if (payment.status === 'cancelled' || payment.status === 'failed') {
       return reply(CLICK_ERROR.TRANSACTION_CANCELLED);
     }
@@ -234,15 +236,10 @@ export class ClickProtocol {
       return reply(CLICK_ERROR.TRANSACTION_CANCELLED);
     }
 
-    // Prepare'dan keyin buyurtma bekor bo'lgan (mijoz bekor qildi / muddat tugadi):
-    // pul olinmasligi kerak.
-    if (!order.payable) {
-      await this.store.markCancelled(payment, 'order_not_payable');
-      return reply(CLICK_ERROR.TRANSACTION_CANCELLED);
-    }
-
-    if (!(await this.store.markPaid(payment)))
-      return reply(CLICK_ERROR.TRANSACTION_CANCELLED);
-    return reply(CLICK_ERROR.OK, { merchant_confirm_id: payment.seq });
+    // Whether the order still waits for this payment (the guest cancelled, the window ran out, a parallel Complete
+    // paid it) is decided under the order lock, not by the order read above
+    return (await this.store.markPaid(payment)) === 'cancelled'
+      ? reply(CLICK_ERROR.TRANSACTION_CANCELLED)
+      : paid;
   }
 }
