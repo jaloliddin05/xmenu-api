@@ -26,7 +26,7 @@ export type StepUpAction = (typeof STEP_UP_ACTIONS)[number];
 
 /**
  * The route needs `X-Step-Up-Token` from `POST /auth/step-up` (StepUpGuard, global, after StaffAccessGuard); after a
- * successful answer StepUpAuditInterceptor logs the action and queues the SMS to the owner.
+ * successful answer StepUpAuditInterceptor writes the action to staff_auth_event (no SMS).
  */
 export const StepUp = (action: StepUpAction) =>
   applyDecorators(
