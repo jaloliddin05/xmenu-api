@@ -7,6 +7,7 @@ import { RevalidateService } from '../revalidate-queue/revalidate.service';
 import { TelegramBotProfileService } from '../telegram/telegram-bot-profile.service';
 import { TenantService } from '../tenant/tenant.service';
 import { PosSyncQueue } from '../pos/services/pos-sync.queue';
+import { StaffSidDenylist } from '../auth/session/staff-sid-denylist';
 import { OrganizationController } from './organization.controller';
 import { OrganizationService } from './services/organization.service';
 
@@ -80,6 +81,7 @@ describe('PUT /organization/:id: the body never carries Prisma relations (B-01)'
             useValue: { syncMenuButton: async () => undefined },
           },
           { provide: PosSyncQueue, useValue: {} },
+          { provide: StaffSidDenylist, useValue: {} },
         ],
       },
       [{ id: OWNER, organization: { id: ORG_A } }],

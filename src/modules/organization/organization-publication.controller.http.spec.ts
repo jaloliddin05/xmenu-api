@@ -9,6 +9,7 @@ import { TenantService } from '../tenant/tenant.service';
 import { OrganizationPublicationController } from './organization-publication.controller';
 import { OrganizationService } from './services/organization.service';
 import { PosSyncQueue } from '../pos/services/pos-sync.queue';
+import { StaffSidDenylist } from '../auth/session/staff-sid-denylist';
 import { PublicationService } from './services/publication.service';
 import { GuestLoginService } from '../guest-login/guest-login.service';
 
@@ -265,6 +266,7 @@ describe('Organization channels and publication (owner)', () => {
           { provide: TelegramBotProfileService, useValue: { syncMenuButton } },
           { provide: GuestLoginService, useValue: guestLogin },
           { provide: PosSyncQueue, useValue: {} },
+          { provide: StaffSidDenylist, useValue: {} },
         ],
       },
       [

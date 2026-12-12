@@ -22,6 +22,7 @@ import { AppException } from 'src/infra/errors/app-exception';
 import { ACTIVE_STATUSES } from 'src/modules/order/domain/order-state-machine';
 import { PosSyncQueue } from 'src/modules/pos/services/pos-sync.queue';
 import { LiveEventBus } from 'src/modules/live/live-event-bus';
+import { StaffSidDenylist } from 'src/modules/auth/session/staff-sid-denylist';
 
 /** The user who signs the venue up and becomes its owner. */
 export interface StaffOwner {
@@ -43,6 +44,7 @@ export class OrganizationService {
     private readonly tenants: TenantService,
     private readonly botProfile: TelegramBotProfileService,
     private readonly posSync: PosSyncQueue,
+    private readonly staffSids: StaffSidDenylist,
     @Optional() private readonly live?: LiveEventBus,
   ) {}
 
@@ -221,7 +223,6 @@ export class OrganizationService {
     // Named columns only: a body never reaches Prisma as is (a nested relation input wrote into other venues, B-01)
     const fields: Prisma.organizationUncheckedUpdateInput = {
       name: data.name,
-      slug: data.slug,
       type: data.type ? parseOrganizationType(data.type) : undefined,
     };
 
@@ -245,14 +246,6 @@ export class OrganizationService {
         message: 'Organization not found',
       });
 
-    if (
-      data.slug !== undefined &&
-      data.slug !== existing.slug &&
-      (await this.isSlugExists(data.slug, id))
-    ) {
-      throw slugTaken();
-    }
-
     // 6️⃣ translations ni yangilash
     if (data.translations?.length) {
       for (const t of data.translations) {
@@ -267,34 +260,20 @@ export class OrganizationService {
     }
 
     // 5️⃣ asosiy organization yangilash
-    try {
-      await this.prismaService.organization.update({
-        where: { id },
-        data: fields,
-        include: { logo: true, banner: true },
-      });
-    } catch (e) {
-      // Two owners claiming the same slug at once: the unique index decides
-      if (
-        e instanceof Prisma.PrismaClientKnownRequestError &&
-        e.code === 'P2002'
-      )
-        throw slugTaken();
-      throw e;
-    }
-    // Name and slug feed the cached tenant (brand name in SMS, slug in /tenant/by-slug)
+    await this.prismaService.organization.update({
+      where: { id },
+      data: fields,
+      include: { logo: true, banner: true },
+    });
+    // The name feeds the cached tenant (brand name in SMS); the slug changes only through changeSlug
     this.tenants.invalidate(id);
 
-    const slugChanged = data.slug !== undefined && data.slug !== existing.slug;
     await this.revalidateService.addRevalidationJob({
       tenantId: id,
       route: 'organization',
-      slug: slugChanged ? data.slug : existing.slug,
-      oldSlug: slugChanged ? existing.slug : null,
+      slug: existing.slug,
+      oldSlug: null,
     });
-
-    // The Mini App menu button of the venue's bot points at the slug address; best effort, never throws
-    if (slugChanged) void this.botProfile.syncMenuButton(id);
 
     // 7️⃣ yangilangan ma’lumotni qaytarish
     return await this.prismaService.organization.findUnique({
@@ -308,10 +287,60 @@ export class OrganizationService {
   }
 
   /**
+   * PUT /organization/:id/slug (a critical action, @StepUp): the public address changes. The same slug changes
+   * nothing. Guest pages of both addresses are revalidated, and the Mini App menu button follows the new address.
+   */
+  async changeSlug(
+    id: string,
+    organizationId: string,
+    slug: string,
+  ): Promise<{ slug: string }> {
+    this.assertOwn(id, organizationId);
+    const existing = await this.prismaService.organization.findUnique({
+      where: { id },
+      select: { slug: true },
+    });
+    if (!existing)
+      throw new AppException('not_found', {
+        message: 'Organization not found',
+      });
+    if (slug === existing.slug) return { slug };
+    if (await this.isSlugExists(slug, id)) throw slugTaken();
+
+    try {
+      await this.prismaService.organization.update({
+        where: { id },
+        data: { slug },
+      });
+    } catch (e) {
+      // Two owners claiming the same slug at once: the unique index decides
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002'
+      )
+        throw slugTaken();
+      throw e;
+    }
+    // The slug feeds the cached tenant (/tenant/by-slug)
+    this.tenants.invalidate(id);
+    await this.revalidateService.addRevalidationJob({
+      tenantId: id,
+      route: 'organization',
+      slug,
+      oldSlug: existing.slug,
+    });
+    // The Mini App menu button of the venue's bot points at the slug address; best effort, never throws
+    void this.botProfile.syncMenuButton(id);
+    return { slug };
+  }
+
+  /**
    * Deletes the venue with everything it owns (every relation to organization cascades). Refused with
    * 409 has_active_orders while an order is not final: the row lock conflicts with the key-share lock an
    * order insert takes, so no order can slip in between the count and the delete. The iiko schedulers are
    * removed after the commit, so a refusal or a rollback keeps them; a job firing in between finds no row.
+   * Staff accounts (the owner, operators) left without a venue are deleted in the same transaction, so the
+   * phone can sign up again; their logins end after the commit (sid denylist, streams closed).
    */
   async delete(id: string, organizationId: string) {
     this.assertOwn(id, organizationId);
@@ -333,14 +362,39 @@ export class OrganizationService {
         throw new AppException('has_active_orders', {
           details: { activeOrders },
         });
-      return tx.organization.delete({ where: { id } });
+      const members = await tx.organization_member.findMany({
+        where: { organization_id: id, user_id: { not: null } },
+        select: { user_id: true },
+      });
+      const userIds = members.flatMap((m) => (m.user_id ? [m.user_id] : []));
+      const deleted = await tx.organization.delete({ where: { id } });
+      // Users with no membership left (their sessions and push subscriptions cascade)
+      const orphans = await tx.user.findMany({
+        where: { id: { in: userIds }, membership: null },
+        select: {
+          id: true,
+          sessions: {
+            where: { revoked_at: null },
+            select: { family_id: true },
+          },
+        },
+      });
+      if (orphans.length > 0)
+        await tx.user.deleteMany({
+          where: { id: { in: orphans.map((u) => u.id) } },
+        });
+      const sids = [
+        ...new Set(orphans.flatMap((u) => u.sessions.map((s) => s.family_id))),
+      ];
+      return { deleted, sids };
     });
     this.tenants.invalidate(id);
-    // Open streams of the venue (its staff on other devices, guests, storefronts) end with `bye org_deleted`;
-    // logins are not ended: the members' tokens simply have no venue any more
+    // Logins of the deleted staff accounts stop at once; open streams of the venue (staff on other devices,
+    // guests, storefronts) end with `bye org_deleted`
+    await this.staffSids.deny(deleted.sids);
     await this.live?.closeOrg(id);
     if (integration) await this.posSync.unschedule(integration.id);
-    return deleted;
+    return deleted.deleted;
   }
 
   async updateImage(

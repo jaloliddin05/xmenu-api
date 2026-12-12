@@ -12,6 +12,7 @@ import { AppException } from 'src/infra/errors/app-exception';
 import { REDIS } from 'src/infra/redis/redis.module';
 import { maskIp, parseUserAgent } from 'src/infra/helper/auth/user-agent';
 import { LiveEventBus } from 'src/modules/live/live-event-bus';
+import { StaffSidDenylist } from '../session/staff-sid-denylist';
 
 type Db = Prisma.TransactionClient | PrismaService;
 
@@ -21,15 +22,6 @@ export interface StaffTokenPair {
 }
 
 const DAY_MS = 86_400_000;
-const FALLBACK_ACCESS_TTL_SECONDS = 86_400;
-
-/** JWT_ACCESS_TOKEN_EXPIRATION_TIME ("3600", "15m", "1h", "7d") in seconds. */
-export const accessTtlSeconds = (raw: string | undefined): number => {
-  const m = /^(\d+)\s*([smhd]?)$/.exec(String(raw ?? '').trim());
-  if (!m) return FALLBACK_ACCESS_TTL_SECONDS;
-  const unit = { '': 1, s: 1, m: 60, h: 3600, d: 86_400 }[m[2]] as number;
-  return Number(m[1]) * unit || FALLBACK_ACCESS_TTL_SECONDS;
-};
 
 export interface StaffSessionInfo {
   id: string;
@@ -80,15 +72,12 @@ export class StaffSessionService {
     private readonly events: StaffAuthEventService,
     @Inject(REDIS) private readonly redis: Redis,
     @Optional() config?: ConfigService,
-    @Optional() private readonly live?: LiveEventBus,
+    @Optional() live?: LiveEventBus,
   ) {
-    this.accessTtl = accessTtlSeconds(
-      config?.get<{ accessTokenExpiration?: string }>('jwt')
-        ?.accessTokenExpiration,
-    );
+    this.denylist = new StaffSidDenylist(redis, config, live);
   }
 
-  private readonly accessTtl: number;
+  private readonly denylist: StaffSidDenylist;
 
   private newRefreshToken() {
     const token = randomBytes(32).toString('base64url');
@@ -144,14 +133,12 @@ export class StaffSessionService {
   }
 
   private async denySid(sid: string): Promise<void> {
-    await this.redis.set(`staff:sid:revoked:${sid}`, '1', 'EX', this.accessTtl);
-    // Open event streams of this login close now (they are not checked again on a timer)
-    await this.live?.revoke('staff', sid);
+    await this.denylist.deny([sid]);
   }
 
   /** True once the login behind an access token was revoked. */
   async isSidRevoked(sid: string): Promise<boolean> {
-    return (await this.redis.exists(`staff:sid:revoked:${sid}`)) === 1;
+    return this.denylist.isRevoked(sid);
   }
 
   /** Revokes every login of the owner, except `exceptSid` when given. Returns how many logins ended. */

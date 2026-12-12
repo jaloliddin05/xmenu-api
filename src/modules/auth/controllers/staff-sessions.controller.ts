@@ -46,9 +46,9 @@ export class StaffSessionsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Confirm the password once more: the token opens critical actions (payment keys, bot, iiko, deleting the venue or the account) for 5 minutes',
+      'Confirm the password once more for one critical action (payment keys, bot, iiko, operators, domains, slug, deleting the venue or the account): the token opens only that action, for 5 minutes',
     description:
-      'Send the token as X-Step-Up-Token. It is bound to this login (sid) and may be used any number of times until it expires. Wrong passwords: at most 5 per 15 minutes per user, then 429 rate_limited; the login lockout is not affected.',
+      'Send the token as X-Step-Up-Token. It is bound to this login (sid) and to `action` (details.action of 403 step_up_required) and may be used for that action any number of times until it expires. Wrong passwords: at most 5 per 15 minutes per user, then 429 rate_limited; the login lockout is not affected.',
   })
   @ApiOkResponse({ type: StaffStepUpTokenDto })
   @ApiBadRequestResponse({ description: 'wrong_password, validation_error' })
@@ -63,6 +63,7 @@ export class StaffSessionsController {
       req.user.id,
       req.user.sid,
       dto.password,
+      dto.action,
       requestCtx(req),
     );
   }

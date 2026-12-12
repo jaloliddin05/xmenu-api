@@ -563,14 +563,16 @@ App (`instant`) нового номера кладёт Telegram-id в `registrat
   `product/services/menu-ownership.ts`; чужой id в пути или в теле → 404. Новые эндпоинты админки делай так же.
 
 - Критичные действия владельца только со step-up: `@StepUp(action)` (`auth/step-up/step-up.decorator.ts`) на платёжных
-  ключах, боте заведения, ключе и отключении iiko, удалении заведения и аккаунта, отметке «деньги возвращены вручную». `POST /auth/step-up { password }` →
-  токен на 5 минут (HS256, `STAFF_STEP_UP_SECRET`, `aud` `xmenu:step-up`, привязан к `sub` и `sid` входа; 5 неверных
-  паролей за 15 минут на пользователя, блокировку входа не трогает), заголовок `X-Step-Up-Token`. `StepUpGuard`
-  (глобальный, после `StaffAccessGuard`, в `main.ts` и `createHttpApp`) без токена → `403 step_up_required`.
+  ключах, боте заведения, ключе и отключении iiko, удалении заведения и аккаунта, отметке «деньги возвращены вручную»,
+  приглашении и отзыве оператора, добавлении и проверке своего домена, смене slug (`PUT /organization/:id/slug`).
+  `POST /auth/step-up { password, action }` → токен на 5 минут (HS256, `STAFF_STEP_UP_SECRET`, `aud` `xmenu:step-up`,
+  привязан к `sub` и `sid` входа и к действию `act`; 5 неверных паролей за 15 минут на пользователя, блокировку входа
+  не трогает), заголовок `X-Step-Up-Token`. `StepUpGuard` (глобальный, после `StaffAccessGuard`, в `main.ts` и
+  `createHttpApp`) без токена этого действия → `403 step_up_required` с `details.action`.
   `StepUpAuditInterceptor` после успеха пишет `staff_<action>` в `staff_auth_event` (без значений) (`OwnerSecurityNotifier`; SMS владельцу нет:
   DevSMS шлёт только коды). Новое критичное
   действие: `@StepUp` и строка в `STEP_UP_EXPECTED` в `staff-access.matrix.spec.ts`; в HTTP-спеках токен даёт
-  `stepUpToken()` из `http-app.fake.ts`.
+  `stepUpToken(userId, action)` из `http-app.fake.ts`.
 - Чат филиала для заказов только привязкой (`BranchChatBindingService` в `order`): `POST /branch/:id/telegram-chat/code`
   (код 8 символов, 10 минут, в Redis sha256, один на филиал), `/bind КОД` в группе платформенному боту
   (`TelegramOrdersController` читает `message`, лимит 5 за 10 минут на чат), `DELETE /branch/:id/telegram-chat`.
@@ -591,11 +593,16 @@ App (`instant`) нового номера кладёт Telegram-id в `registrat
 - Курьеров добавляет, правит, приглашает и отключает только владелец (`couriers.manage`); оператор видит список
   (`couriers`), назначает (`orders`) и ведёт смены (`shifts`). Пороги напоминаний оператор получает в `GET /order`
   (`reminders`), `/order-settings` ему закрыт.
-- Приглашение оператора: владелец `POST /organization/:id/staff` (72 ч, ничего не отправляет), оператор
+- Приглашение оператора: владелец `POST /organization/:id/staff` (24 ч, ничего не отправляет; всегда `202` без тела,
+  занятый номер молча не получает приглашения, до 10 открытых на заведение, `429 too_many_invitations`), оператор
   `POST /auth/invitation/code` (одинаковый ответ для любого номера, цель кода `invite`) и `/accept` (`StaffInvitationService`:
   user и активация membership в одной транзакции, условный `updateMany`). Приглашения одного номера сериализует
   `pg_advisory_xact_lock`. Отключение (`StaffService.disable`): membership `disabled`, `user.isActive = false`,
   `revokeAllForUser`; владельца отключить нельзя.
+- Жизнь аккаунта владельца: `DELETE /user/:id` владельцу заведения → `409 owner_has_organization`; `DELETE
+  /organization/:id` в своей транзакции удаляет пользователей заведения без другого membership, их `sid` после коммита
+  уходят в денилист (`StaffSidDenylist`, `auth/session`: отдельный модуль, его импортирует `OrganizationModule`, а
+  `AuthModule` импортирует `OrganizationModule`), номер свободен для новой регистрации.
 
 ## Что нужно построить
 - Адаптеры внешних служб (Noor, Yandex, Millennium) по мере доступа к API.

@@ -17,6 +17,8 @@ import {
 
 /** Invitations one venue may send per hour. */
 export const INVITE_ORG_HOURLY_LIMIT = 20;
+/** Open (not accepted, not expired, not cancelled) invitations one venue may hold at once. */
+export const INVITE_ORG_OPEN_LIMIT = 10;
 
 /**
  * The owner's side of staff accounts: the list, operator invitations and disabling. The operator
@@ -41,16 +43,18 @@ export class StaffService {
   }
 
   /**
-   * Invites an operator by phone. Inviting a phone this venue already invited (open, expired or
-   * cancelled) restarts the invitation. A phone with an account, or with an open invitation of another
-   * venue, is taken: one venue per staff user for now.
+   * Invites an operator by phone and answers the same whether the phone is free or not, so the answer tells
+   * nothing about other venues' staff. Inviting a phone this venue already invited (open, expired or cancelled)
+   * restarts the invitation. A phone with an account, with an open invitation of another venue, or already this
+   * venue's staff is taken (one venue per staff user for now): nothing is created and no code can be requested.
+   * At most INVITE_ORG_OPEN_LIMIT open invitations per venue.
    */
   async invite(
     organizationId: string,
     invitedById: string,
     dto: InviteStaffDto,
     ctx: RequestCtx,
-  ) {
+  ): Promise<void> {
     if (!isValidPhone(dto.phone)) throw new AppException('invalid_phone');
     await this.rateLimit.hit([
       {
@@ -72,7 +76,9 @@ export class StaffService {
       disabled_at: null,
     };
     const row = await this.prisma.$transaction(async (tx) => {
-      // Invitations of one phone are decided one at a time, across venues
+      // The open invitations of a venue are counted one invitation at a time; invitations of one phone are decided
+      // one at a time, across venues
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'staff-invite-org:' + organizationId}))`;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'staff-invite:' + phone}))`;
 
       const [user, elsewhere, own] = await Promise.all([
@@ -91,10 +97,18 @@ export class StaffService {
           },
         }),
       ]);
-      if (user || elsewhere || (own && own.user_id))
-        throw new AppException('phone_taken', {
-          message: 'Phone already belongs to a staff account',
-        });
+      // Counted before the phone is judged: the limit answers the same for any phone
+      const open = await tx.organization_member.count({
+        where: {
+          organization_id: organizationId,
+          ...openInvitationWhere(now),
+          ...(own ? { id: { not: own.id } } : {}),
+        },
+      });
+      if (open >= INVITE_ORG_OPEN_LIMIT)
+        throw new AppException('too_many_invitations');
+
+      if (user || elsewhere || own?.user_id) return null;
 
       return own
         ? tx.organization_member.update({ where: { id: own.id }, data })
@@ -103,13 +117,12 @@ export class StaffService {
           });
     });
 
-    await this.events.log('staff_invited', ctx, {
+    await this.events.log(row ? 'staff_invited' : 'staff_invite_refused', ctx, {
       userId: invitedById,
       organizationId,
       phone,
-      meta: { member_id: row.id },
+      ...(row ? { meta: { member_id: row.id } } : {}),
     });
-    return toStaffMember(row, now);
   }
 
   /**

@@ -1,7 +1,7 @@
 import type { StaffRole } from 'src/modules/auth/access/permissions';
 
 /** How long an operator invitation can be accepted; inviting the phone again restarts it. */
-export const INVITATION_TTL_MS = 72 * 3600 * 1000;
+export const INVITATION_TTL_MS = 24 * 3600 * 1000;
 
 export const STAFF_MEMBER_STATUSES = [
   'invited',

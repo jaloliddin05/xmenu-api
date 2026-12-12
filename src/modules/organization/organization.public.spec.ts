@@ -9,6 +9,7 @@ import { PrismaService } from '../_prisma/prisma.service';
 import { OrganizationController } from './organization.controller';
 import { OrganizationService } from './services/organization.service';
 import { PosSyncQueue } from '../pos/services/pos-sync.queue';
+import { StaffSidDenylist } from '../auth/session/staff-sid-denylist';
 
 const ID = '3f1c2a9e-5b7d-4c11-9a2e-0f6b8d4e2a10';
 
@@ -67,6 +68,7 @@ describe('GET /organization/slug/:slug (removed)', () => {
         { provide: TenantService, useValue: {} },
         { provide: TelegramBotProfileService, useValue: {} },
         { provide: PosSyncQueue, useValue: {} },
+        { provide: StaffSidDenylist, useValue: {} },
       ],
     });
   });
