@@ -8,11 +8,11 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  IsUrl,
   Matches,
   MaxLength,
   ValidateNested,
 } from 'class-validator';
+import { IsPushEndpoint } from '../push-endpoint';
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 
@@ -36,10 +36,11 @@ export class PushSubscriptionKeysDto {
 
 export class PushSubscribeDto {
   @ApiProperty({
-    description: 'PushSubscription.endpoint (https URL of the push service)',
+    description:
+      'PushSubscription.endpoint (https URL of the push service of the browser: fcm.googleapis.com, *.push.services.mozilla.com, *.notify.windows.com, web.push.apple.com)',
     example: 'https://fcm.googleapis.com/fcm/send/dpH5lCsTSSM:APA91bH...',
   })
-  @IsUrl({ protocols: ['https'], require_protocol: true, require_tld: false })
+  @IsPushEndpoint()
   @MaxLength(1000)
   readonly endpoint: string;
 

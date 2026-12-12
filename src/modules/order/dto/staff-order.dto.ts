@@ -1,10 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
+  IsUUID,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
 import { ORDER_STATUSES } from '../domain/order-state-machine';
 
@@ -116,4 +121,83 @@ export class SetOrderStatusDto extends KitchenStepDto {
   @IsOptional()
   @IsBoolean()
   readonly refund?: boolean;
+}
+
+/** An empty query value (`?limit=`) counts as not sent. */
+const blankToUndefined = ({ value }: { value: unknown }) =>
+  value === '' ? undefined : value;
+
+export const STAFF_ORDER_LIST_MAX_LIMIT = 100;
+
+/** Query of GET /order (every parameter the dashboard sends; the global pipe refuses unknown ones). */
+export class StaffOrderListQueryDto {
+  @ApiPropertyOptional({
+    description:
+      'Comma-separated: pending_acceptance,accepted (unknown names are ignored)',
+  })
+  @IsOptional()
+  @Transform(blankToUndefined)
+  @IsString()
+  readonly status?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @Transform(blankToUndefined)
+  @IsUUID()
+  readonly branchId?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @Transform(blankToUndefined)
+  @IsUUID()
+  readonly courierId?: string;
+
+  @ApiPropertyOptional({
+    description: 'true: delivery orders accepted or ready without a courier',
+  })
+  @IsOptional()
+  @Transform(blankToUndefined)
+  @IsString()
+  readonly unassigned?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Comma-separated states of the transfer to iiko: failed,needs_street (docs/API.md, "Передача заказа в iiko")',
+  })
+  @IsOptional()
+  @Transform(blankToUndefined)
+  @IsString()
+  readonly posState?: string;
+
+  @ApiPropertyOptional({
+    enum: ['today'],
+    description:
+      'today: only orders that reached a final status today (Asia/Tashkent), each by its own moment (finishedAt); with status, only those final statuses',
+  })
+  @IsOptional()
+  @Transform(blankToUndefined)
+  @IsIn(['today'])
+  readonly finished?: 'today';
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'id of the last order of the previous page',
+  })
+  @IsOptional()
+  @Transform(blankToUndefined)
+  @IsUUID()
+  readonly cursor?: string;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: STAFF_ORDER_LIST_MAX_LIMIT,
+    description: 'Page size, 30 when omitted',
+  })
+  @IsOptional()
+  @Transform(blankToUndefined)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(STAFF_ORDER_LIST_MAX_LIMIT)
+  readonly limit?: number;
 }

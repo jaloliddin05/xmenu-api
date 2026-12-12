@@ -363,7 +363,7 @@ describe('courier buttons', () => {
 
   it('not ready yet: "picked up" is not available', async () => {
     const o = await assigned({ status: 'accepted' });
-    expect(await s.press(tg, act('pk', o.id))).toBe(t.notAvailable);
+    expect(await s.press(tg, act('pk', o.id))).toBe(t.orderChanged);
     expect(s.order(o.id).status).toBe('accepted');
   });
 
@@ -412,10 +412,10 @@ describe('courier buttons', () => {
     const o2 = await assigned();
     const other = await assigned({ status: 'ready', branch_id: BRANCH_B });
     const cooking = await assigned({ status: 'accepted' });
-    const pickAll = encodeCourierAction({
-      a: 'pick_all',
-      branchId: FAKE_BRANCH_ID,
-    });
+    const pickAll = encodeCourierAction(
+      { a: 'pick_all', branchId: FAKE_BRANCH_ID },
+      'ready',
+    );
     expect(await s.press(tg, pickAll)).toBe(t.done);
     expect([o1, o2].map((o) => s.order(o.id).status)).toEqual([
       'on_the_way',
@@ -424,6 +424,27 @@ describe('courier buttons', () => {
     expect(s.order(other.id).status).toBe('ready');
     expect(s.order(cooking.id).status).toBe('accepted');
     expect(await s.press(tg, pickAll)).toBe(t.alreadyDone);
+  });
+
+  it('a button of an out-of-date card does not move the order: "the order has changed"', async () => {
+    const o = await assigned();
+    await s.press(tg, act('pk', o.id));
+    await s.press(tg, act('na', o.id));
+    expect(s.order(o.id).status).toBe('problem_at_door');
+    const version = s.order(o.id).version;
+    // the card of "on the way" is still on the screen: "cannot deliver" was drawn for on_the_way
+    expect(await s.press(tg, act('cd', o.id, '', 'w'))).toBe(t.orderChanged);
+    expect(await s.press(tg, act('rf', o.id, ':quality', 'w'))).toBe(
+      t.orderChanged,
+    );
+    expect(s.order(o.id)).toMatchObject({ status: 'problem_at_door', version });
+  });
+
+  it('a button of the old format (no status) never moves the order', async () => {
+    const o = await assigned();
+    expect(await s.press(tg, `cr:pk:${o.id}`)).toBe(t.orderChanged);
+    expect(s.order(o.id).status).toBe('ready');
+    expect(await s.press(tg, act('pk', o.id))).toBe(t.done);
   });
 
   it('"no answer": the operator is alerted; the guest answered — delivered', async () => {
@@ -440,7 +461,8 @@ describe('courier buttons', () => {
       'no_answer',
     );
     expect(await s.press(tg, act('na', o.id))).toBe(t.alreadyDone);
-    expect(await s.press(tg, act('dl', o.id))).toBe(t.done);
+    // the card of "no answer" is drawn for problem_at_door
+    expect(await s.press(tg, act('dl', o.id, '', 'p'))).toBe(t.done);
     expect(s.order(o.id).status).toBe('completed');
   });
 
@@ -458,9 +480,9 @@ describe('courier buttons', () => {
       o.id,
       'refused',
     );
-    expect(await s.press(tg, act('dl', o.id))).toBe(t.notAvailable);
+    expect(await s.press(tg, act('dl', o.id, '', 'p'))).toBe(t.notAvailable);
     // "no answer" after a refusal is not a repeat of it
-    expect(await s.press(tg, act('na', o.id))).toBe(t.notAvailable);
+    expect(await s.press(tg, act('na', o.id, '', 'p'))).toBe(t.notAvailable);
 
     await s.transitions.transition({
       orderId: o.id,
@@ -608,14 +630,26 @@ describe('couriers in the dashboard', () => {
       s.couriers.create(other.org.id, { name: 'Twin', phone: '+998901234567' }),
     ).resolves.toBeDefined();
 
+    // a disabled courier frees the phone: the same person can be added again
+    await s.couriers.disable(org, free.id, STAFF);
+    const again = await s.couriers.create(org, {
+      name: 'Bekzod',
+      phone: '+998901234567',
+    });
+    expect(again.id).not.toBe(free.id);
+    expect(again.isActive).toBe(true);
+    await expect(
+      s.couriers.create(org, { name: 'Twin', phone: '+998901234567' }),
+    ).rejects.toMatchObject({ code: 'courier_phone_taken' });
+
     const busy = await s.onShift();
-    await s.shifts.start(org, free.id);
+    await s.shifts.start(org, again.id);
     const o = await s.venue.order();
     await s.assignments.assign(org, o.id, busy.id, STAFF);
     const list = await s.couriers.list(org);
     expect(list.map((c) => [c.id, c.state, c.activeOrders])).toEqual(
       expect.arrayContaining([
-        [free.id, 'free', 0],
+        [again.id, 'free', 0],
         [busy.id, 'busy', 1],
       ]),
     );

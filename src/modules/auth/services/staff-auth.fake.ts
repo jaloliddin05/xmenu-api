@@ -81,7 +81,13 @@ function matches(row: object, where: Record<string, unknown> = {}): boolean {
     const value = (row as Record<string, unknown>)[key];
     if (cond && typeof cond === 'object' && !(cond instanceof Date)) {
       const c = cond as { gt?: Date; not?: unknown };
-      if ('gt' in c) return value instanceof Date && value > c.gt!;
+      // Not `instanceof Date`: rows restored by a rollback come from structuredClone, whose Dates belong to
+      // another realm under Jest
+      if ('gt' in c)
+        return (
+          Object.prototype.toString.call(value) === '[object Date]' &&
+          (value as Date).getTime() > c.gt!.getTime()
+        );
       if ('not' in c) return value !== c.not;
     }
     return value === cond;
@@ -170,6 +176,8 @@ export class FakeStaffPrisma {
       const m = this.members.find((x) => matches(x, where));
       return m ? { ...m } : null;
     },
+    count: async ({ where }: any) =>
+      this.members.filter((m) => matches(m, where)).length,
     findUnique: async ({ where }: any) => {
       const key = where.organization_id_phone ?? where;
       const m = this.members.find((x) => matches(x, key));

@@ -1125,8 +1125,10 @@ model courier {
   orders          customer_order[]
   cards           courier_card[]
 
-  @@unique([organization_id, phone])
-  @@unique([organization_id, telegram_user_id])
+  // phone and telegram_user_id are unique among the ACTIVE couriers of a venue (partial unique indexes in the
+  // migration: Prisma cannot express them); a disabled courier keeps the history and frees the phone
+  @@index([organization_id, phone])
+  @@index([organization_id, telegram_user_id])
   @@index([organization_id, is_active])
 }
 
@@ -1253,7 +1255,9 @@ model pos_integration {
   // wiped when the POS is disconnected
   api_key_encrypted String?
 
-  // Step 2: the iiko organization and how it takes addresses
+  // Step 2: the iiko organization and how it takes addresses. One live (not disconnected) integration per
+  // iiko organization: a partial unique index written by hand in migration 20261210090000_pos_external_org_unique
+  // (Prisma cannot express it); setOrganization turns its violation into a field error (organization_in_use).
   external_org_id   String?
   address_format    PosAddressFormat?
 

@@ -19,7 +19,10 @@ import {
 
 // ---------------------------------------------------------------- callback data
 
-/** Button actions of the courier bot. Telegram limits callback_data to 64 bytes: `cr:<a>:<uuid>[:<arg>]`. */
+/**
+ * Button actions of the courier bot. Telegram limits callback_data to 64 bytes:
+ * `cr:<a>:<status>:<uuid>[:<arg>]`, the longest (`rf`, `changed_mind`) is 57.
+ */
 export type CourierAction =
   | { a: 'pick'; orderId: string }
   | { a: 'pick_all'; branchId: string }
@@ -31,6 +34,12 @@ export type CourierAction =
   | { a: 'refused'; orderId: string; reason: RefuseReason }
   | { a: 'back'; orderId: string }
   | { a: 'cannot_deliver'; orderId: string };
+
+/** The order status the card was drawn for: a button only moves the order from this status. */
+export type ExpectedStatus = 'ready' | 'on_the_way' | 'problem_at_door';
+
+/** A button press: the action plus the status the courier saw (null: an old button without one). */
+export type CourierPress = CourierAction & { from: ExpectedStatus | null };
 
 const CODES = {
   pick: 'pk',
@@ -48,32 +57,53 @@ const BY_CODE = Object.fromEntries(
   Object.entries(CODES).map(([a, code]) => [code, a]),
 ) as Record<string, CourierAction['a']>;
 
+const STATUS_CODES = {
+  ready: 'r',
+  on_the_way: 'w',
+  problem_at_door: 'p',
+} as const satisfies Record<ExpectedStatus, string>;
+
+const STATUS_BY_CODE = Object.fromEntries(
+  Object.entries(STATUS_CODES).map(([status, code]) => [code, status]),
+) as Record<string, ExpectedStatus>;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function encodeCourierAction(action: CourierAction): string {
-  const code = CODES[action.a];
-  if (action.a === 'pick_all') return `cr:${code}:${action.branchId}`;
+export function encodeCourierAction(
+  action: CourierAction,
+  from: ExpectedStatus,
+): string {
+  const head = `cr:${CODES[action.a]}:${STATUS_CODES[from]}`;
+  if (action.a === 'pick_all') return `${head}:${action.branchId}`;
   if (action.a === 'refused')
-    return `cr:${code}:${action.orderId}:${action.reason}`;
-  return `cr:${code}:${action.orderId}`;
+    return `${head}:${action.orderId}:${action.reason}`;
+  return `${head}:${action.orderId}`;
 }
 
-/** null: not a courier button (or a forged one). */
+/**
+ * null: not a courier button (or a forged one). A button of the old format (no status) parses with
+ * `from: null`: the bot does not act on it, only refreshes the card.
+ */
 export function parseCourierAction(
   data: string | undefined,
-): CourierAction | null {
+): CourierPress | null {
   const parts = (data ?? '').split(':');
-  if (parts[0] !== 'cr' || parts.length < 3 || parts.length > 4) return null;
+  if (parts[0] !== 'cr' || parts.length < 3 || parts.length > 5) return null;
   const a = BY_CODE[parts[1]];
-  const id = parts[2];
-  if (!a || !UUID.test(id)) return null;
+  if (!a) return null;
+  const from = STATUS_BY_CODE[parts[2]] ?? null;
+  const rest = from ? parts.slice(3) : parts.slice(2);
+  const id = rest[0];
+  if (!id || !UUID.test(id)) return null;
   if (a === 'refused') {
-    const reason = parts[3] as RefuseReason;
-    return REFUSE_REASONS.includes(reason) ? { a, orderId: id, reason } : null;
+    const reason = rest[1] as RefuseReason;
+    return rest.length === 2 && REFUSE_REASONS.includes(reason)
+      ? { a, orderId: id, reason, from }
+      : null;
   }
-  if (parts.length !== 3) return null;
-  if (a === 'pick_all') return { a, branchId: id };
-  return { a, orderId: id };
+  if (rest.length !== 1) return null;
+  if (a === 'pick_all') return { a, branchId: id, from };
+  return { a, orderId: id, from };
 }
 
 // ---------------------------------------------------------------- card
@@ -245,9 +275,16 @@ function keyboardFor(
   ctx: CardContext,
 ): CourierCard['keyboard'] {
   const t = COURIER_TEXTS[ctx.lang];
+  // The buttons only move the order from the status the card shows
+  const from: ExpectedStatus =
+    status === 'ready'
+      ? 'ready'
+      : status === 'no_answer'
+        ? 'problem_at_door'
+        : 'on_the_way';
   const btn = (text: string, action: CourierAction): InlineButton => ({
     text,
-    callback_data: encodeCourierAction(action),
+    callback_data: encodeCourierAction(action, from),
   });
   const id = order.id;
   // Paid at the door: banknotes or a card, the guest decides there (banknotes are handed in at the shift end,

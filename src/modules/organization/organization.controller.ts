@@ -29,6 +29,7 @@ import {
   uploadLimits,
 } from 'src/infra/helper/upload/multer-upload';
 import UpdateOrganizationDto from './dto/update-organization.dto';
+import { UpdateSlugDto } from './dto/update-slug.dto';
 import { Public } from '../auth/decorators/public.decorator';
 import {
   requireStaffOrganizationId,
@@ -145,6 +146,42 @@ export class OrganizationController {
       data,
       logo,
       banner,
+    );
+  }
+
+  @StaffAccess('venue', { orgParam: 'id' })
+  @StepUp('slug_changed')
+  @Put(':id/slug')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Change the public address (slug); needs a step-up',
+    description:
+      'The same slug changes nothing. Guest pages of the old and the new address are revalidated; the old address is not redirected.',
+  })
+  @ApiOkResponse({
+    schema: {
+      type: 'object',
+      properties: { slug: { type: 'string', example: 'cafe-example' } },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'validation_error: slug breaks the rule (fields[].field slug)',
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'step_up_required (details.action slug_changed)',
+  })
+  @ApiResponse({ status: 409, description: 'slug_taken' })
+  async changeSlug(
+    @Param('id') id: string,
+    @Body() dto: UpdateSlugDto,
+    @Req() req: StaffRequest,
+  ) {
+    return await this.organizationService.changeSlug(
+      id,
+      requireStaffOrganizationId(req),
+      dto.slug,
     );
   }
 

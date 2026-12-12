@@ -1,7 +1,12 @@
 import { TelegramBotProfileService } from '../telegram/telegram-bot-profile.service';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { createHttpApp, staffToken } from 'src/infra/testing/http-app.fake';
+import {
+  createHttpApp,
+  staffToken,
+  stepUpToken,
+} from 'src/infra/testing/http-app.fake';
+import type { StepUpAction } from '../auth/step-up/step-up.decorator';
 import { PrismaService } from '../_prisma/prisma.service';
 import { RevalidateService } from '../revalidate-queue/revalidate.service';
 import { TenantService } from '../tenant/tenant.service';
@@ -21,7 +26,10 @@ describe('/organization/:id/domains (owner)', () => {
   let db: FakeDomainDb;
   const verifier = new FakeDomainVerifier();
   const revalidate = { addRevalidationJob: jest.fn(async () => undefined) };
-  const auth = () => ({ Authorization: `Bearer ${staffToken(USER_A)}` });
+  const auth = (stepUp?: StepUpAction) => ({
+    Authorization: `Bearer ${staffToken(USER_A)}`,
+    ...(stepUp ? { 'X-Step-Up-Token': stepUpToken(USER_A, stepUp) } : {}),
+  });
 
   beforeAll(async () => {
     process.env.PLATFORM_DOMAIN = 'xmenu.uz';
@@ -65,7 +73,7 @@ describe('/organization/:id/domains (owner)', () => {
     const server = app.getHttpServer();
     const added = await request(server)
       .post(`/organization/${ORG_A}/domains`)
-      .set(auth())
+      .set(auth('domain_added'))
       .send({ host: 'Order.Restaurant.uz' })
       .expect(201);
     expect(added.body).toMatchObject({
@@ -76,7 +84,7 @@ describe('/organization/:id/domains (owner)', () => {
 
     const failed = await request(server)
       .post(`/organization/${ORG_A}/domains/${added.body.id}/verify`)
-      .set(auth())
+      .set(auth('domain_verified'))
       .expect(422);
     expect(failed.body).toMatchObject({
       code: 'domain_verification_failed',
@@ -86,7 +94,7 @@ describe('/organization/:id/domains (owner)', () => {
     verifier.next = { ok: true };
     const verified = await request(server)
       .post(`/organization/${ORG_A}/domains/${added.body.id}/verify`)
-      .set(auth())
+      .set(auth('domain_verified'))
       .expect(200);
     expect(verified.body).toMatchObject({
       status: 'verified',
@@ -111,10 +119,32 @@ describe('/organization/:id/domains (owner)', () => {
     expect(db.domains).toEqual([]);
   });
 
+  it('adding and verifying need a step-up of that very action', async () => {
+    const server = app.getHttpServer();
+    for (const stepUp of [undefined, 'domain_verified'] as const) {
+      const res = await request(server)
+        .post(`/organization/${ORG_A}/domains`)
+        .set(auth(stepUp))
+        .send({ host: 'order.restaurant.uz' })
+        .expect(403);
+      expect(res.body).toMatchObject({
+        code: 'step_up_required',
+        details: { action: 'domain_added' },
+      });
+    }
+    const added = db.seed(ORG_A, 'order.restaurant.uz', 'pending');
+    const res = await request(server)
+      .post(`/organization/${ORG_A}/domains/${added.id}/verify`)
+      .set(auth('domain_added'))
+      .expect(403);
+    expect(res.body.details).toEqual({ action: 'domain_verified' });
+    expect(db.domains).toHaveLength(1);
+  });
+
   it('answers 400 with the host field for an invalid or platform host', async () => {
     const res = await request(app.getHttpServer())
       .post(`/organization/${ORG_A}/domains`)
-      .set(auth())
+      .set(auth('domain_added'))
       .send({ host: 'shop.xmenu.uz' })
       .expect(400);
     expect(res.body).toMatchObject({
@@ -123,7 +153,7 @@ describe('/organization/:id/domains (owner)', () => {
     });
     const missing = await request(app.getHttpServer())
       .post(`/organization/${ORG_A}/domains`)
-      .set(auth())
+      .set(auth('domain_added'))
       .send({})
       .expect(400);
     expect(missing.body.code).toBe('validation_error');
@@ -139,12 +169,12 @@ describe('/organization/:id/domains (owner)', () => {
     await request(server).get(base).set(auth()).expect(404);
     await request(server)
       .post(base)
-      .set(auth())
+      .set(auth('domain_added'))
       .send({ host: 'x.uz' })
       .expect(404);
     await request(server)
       .post(`${base}/${theirs.id}/verify`)
-      .set(auth())
+      .set(auth('domain_verified'))
       .expect(404);
     await request(server)
       .delete(`${base}/${theirs.id}`)

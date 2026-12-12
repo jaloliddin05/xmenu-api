@@ -33,6 +33,7 @@ const prodOk = {
   TELEGRAM_BOT_TOKEN: 't',
   IIKO_APP_ID: 'app',
   IIKO_CLIENT_SECRET: 'cs',
+  IIKO_IMAGE_HOSTS: '*.iiko.example',
   WEB_PUSH_VAPID_PUBLIC_KEY:
     'BHP4ACfXvV8uE98UzA2N97fUQokHUFjIH9YMs-wGIJjhDLfhzTOLV8e4LZsClOcegRgYICe55ZmwcHYN-fHhc4Y',
   WEB_PUSH_VAPID_PRIVATE_KEY: 'hYZ22uh4yiji8kAy5MF8YSP4EIoJytarY2LHj-o0NwM',
@@ -55,6 +56,23 @@ const off = (env: Record<string, string>) =>
       .map((f) => [f.feature, f.reason]),
   );
 
+describe('IIKO_IMAGE_HOSTS', () => {
+  it('production warns, without stopping, when the host list is empty', () => {
+    const { IIKO_IMAGE_HOSTS: _hosts, ...rest } = prodOk;
+    const report = validateEnv(rest);
+    expect(report.errors).toEqual([]);
+    expect(report.warnings).toEqual([
+      expect.stringMatching(/IIKO_IMAGE_HOSTS/),
+    ]);
+  });
+
+  it('development does not warn', () => {
+    expect(validateEnv(devMin).warnings).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/IIKO_IMAGE_HOSTS/)]),
+    );
+  });
+});
+
 describe('validateEnv', () => {
   it('accepts a complete production environment with every feature on', () => {
     const report = validateEnv(prodOk);
@@ -64,6 +82,9 @@ describe('validateEnv', () => {
   });
 
   it.each([
+    ['JWT_ACCESS_TOKEN_EXPIRATION_TIME', '15 minutes', /EXPIRATION_TIME/],
+    ['JWT_ACCESS_TOKEN_EXPIRATION_TIME', '3600', /EXPIRATION_TIME/],
+    ['JWT_ACCESS_TOKEN_EXPIRATION_TIME', '0s', /EXPIRATION_TIME/],
     ['PUBLIC_API_URL', 'http://api.xmenu.uz', /https URL/],
     ['DELIVERY_URL_TEMPLATE', 'http://{slug}.xmenu.uz', /https URL/],
     ['DELIVERY_URL_TEMPLATE', 'https://menu.xmenu.uz', /\{slug\}/],

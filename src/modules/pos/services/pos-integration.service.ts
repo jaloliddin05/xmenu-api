@@ -47,6 +47,15 @@ const INCLUDE = {
   payment_links: { orderBy: { method: 'asc' } },
 } satisfies Prisma.pos_integrationInclude;
 
+const organizationInUse = () =>
+  fieldErrorsException('pos_links_invalid', [
+    {
+      field: 'externalOrgId',
+      code: 'organization_in_use',
+      message: 'This iiko organization is already connected to another venue',
+    },
+  ]);
+
 type Row = Prisma.pos_integrationGetPayload<{ include: typeof INCLUDE }>;
 
 const publicApiUrl = () =>
@@ -310,34 +319,55 @@ export class PosIntegrationService {
       this.provider.addressFormat(cred, externalOrgId),
     );
     const changed = row.external_org_id !== externalOrgId;
-    await this.prisma.$transaction(async (tx) => {
-      if (changed) {
-        // Links point into the previous organization
-        await tx.pos_branch_link.deleteMany({
-          where: { integration_id: row.id },
-        });
-        await tx.pos_payment_link.deleteMany({
-          where: { integration_id: row.id },
-        });
-      }
-      await tx.pos_integration.update({
-        where: { id: row.id },
-        data: {
-          external_org_id: externalOrgId,
-          address_format: format,
-          ...(changed
-            ? {
-                external_menu_id: null,
-                price_category_id: null,
-                delivery_item_id: null,
-                delivery_size_id: null,
-                checks: Prisma.DbNull,
-                checked_at: null,
-              }
-            : {}),
-        },
-      });
+    // One live integration per iiko organization (partial unique index): two venues sharing one would overwrite
+    // each other's webhook in iiko
+    const taken = await this.prisma.pos_integration.findFirst({
+      where: {
+        external_org_id: externalOrgId,
+        status: { not: 'disconnected' },
+        id: { not: row.id },
+      },
+      select: { id: true },
     });
+    if (taken) throw organizationInUse();
+    await this.prisma
+      .$transaction(async (tx) => {
+        if (changed) {
+          // Links point into the previous organization
+          await tx.pos_branch_link.deleteMany({
+            where: { integration_id: row.id },
+          });
+          await tx.pos_payment_link.deleteMany({
+            where: { integration_id: row.id },
+          });
+        }
+        await tx.pos_integration.update({
+          where: { id: row.id },
+          data: {
+            external_org_id: externalOrgId,
+            address_format: format,
+            ...(changed
+              ? {
+                  external_menu_id: null,
+                  price_category_id: null,
+                  delivery_item_id: null,
+                  delivery_size_id: null,
+                  checks: Prisma.DbNull,
+                  checked_at: null,
+                }
+              : {}),
+          },
+        });
+      })
+      .catch((e: unknown) => {
+        // A concurrent request took the organization between the check and the write
+        if (
+          e instanceof Prisma.PrismaClientKnownRequestError &&
+          e.code === 'P2002'
+        )
+          throw organizationInUse();
+        throw e;
+      });
     return this.status(orgId);
   }
 

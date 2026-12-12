@@ -168,11 +168,11 @@ describe('owner password and sessions routes', () => {
     );
   });
 
-  it('step-up passes the user, the session of the token and the password', async () => {
+  it('step-up passes the user, the session of the token, the password and the action', async () => {
     const res = await request(app.getHttpServer())
       .post('/auth/step-up')
       .set(bearer())
-      .send({ password: 'my-password-1' });
+      .send({ password: 'my-password-1', action: 'organization_deleted' });
     expect([res.status, res.body]).toEqual([
       200,
       { stepUpToken: 'step-up', expiresIn: 300 },
@@ -181,11 +181,26 @@ describe('owner password and sessions routes', () => {
       ME,
       SID,
       'my-password-1',
+      'organization_deleted',
       expect.anything(),
     );
   });
 
-  it('step-up without a password is a field error and never reaches the service', async () => {
+  it('step-up with an unknown action is a field error and never reaches the service', async () => {
+    stepUp.issue.mockClear();
+    const res = await request(app.getHttpServer())
+      .post('/auth/step-up')
+      .set(bearer())
+      .send({ password: 'my-password-1', action: 'everything' });
+    expect([res.status, res.body.code, res.body.fields?.[0]?.field]).toEqual([
+      400,
+      'validation_error',
+      'action',
+    ]);
+    expect(stepUp.issue).not.toHaveBeenCalled();
+  });
+
+  it('step-up without a password or an action is a field error and never reaches the service', async () => {
     stepUp.issue.mockClear();
     const res = await request(app.getHttpServer())
       .post('/auth/step-up')
@@ -194,7 +209,7 @@ describe('owner password and sessions routes', () => {
     expect([res.status, res.body.code]).toEqual([400, 'validation_error']);
     expect(
       new Set(res.body.fields.map((f: { field: string }) => f.field)),
-    ).toEqual(new Set(['password']));
+    ).toEqual(new Set(['password', 'action']));
     expect(stepUp.issue).not.toHaveBeenCalled();
   });
 

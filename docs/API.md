@@ -180,16 +180,20 @@ production `/docs` открыт только при `SWAGGER_ENABLED=true`, по
 
 ### 11. `POST /auth/step-up` → 200 (нужен access-токен): повторное подтверждение
 
-Критичные действия владельца требуют свежего ввода пароля. `{ "password": "..." }` → `{ "stepUpToken", "expiresIn": 300 }`.
-Токен отправляется заголовком `X-Step-Up-Token` вместе с обычным `Authorization`; он привязан к пользователю и к
-текущему входу (`sid`), действует 5 минут и в эти 5 минут принимается сколько угодно раз. Подпись HS256 отдельным
+Критичные действия владельца требуют свежего ввода пароля. `{ "password": "...", "action": "organization_deleted" }` →
+`{ "stepUpToken", "expiresIn": 300 }`. `action`: одно из действий таблицы ниже (обычно `details.action` из ответа
+`403 step_up_required`), иначе `400 validation_error` с полем `action`. Токен отправляется заголовком `X-Step-Up-Token`
+вместе с обычным `Authorization`; он привязан к пользователю, к текущему входу (`sid`) и к этому действию (`act`),
+действует 5 минут и в эти 5 минут принимается для этого действия сколько угодно раз. Подтверждение одного действия
+другое не открывает: токен «удалить аккаунт» на удаление заведения не годится. Подпись HS256 отдельным
 секретом `STAFF_STEP_UP_SECRET`, `aud` `xmenu:step-up`: access-токен и токен клиента вместо него не принимаются.
 
 - Неверный пароль: `400 wrong_password`, событие `staff_step_up_failed`. Не больше 5 неверных паролей за 15 минут на
   пользователя, дальше `429 rate_limited` с `retryAfter` (и для верного пароля, пока окно не кончится). Верный пароль
   попытку не тратит. Блокировку входа по телефону step-up не трогает. Успех: событие `staff_step_up`.
-- Маршрут с пометкой `step-up` в матрице без заголовка, с неверным, просроченным токеном или токеном другого входа
-  или пользователя: `403 step_up_required`, до обработчика запрос не доходит. Проверка идёт после права: оператору
+- Маршрут с пометкой `step-up` в матрице без заголовка, с неверным, просроченным токеном или токеном другого входа,
+  пользователя или действия: `403 step_up_required` с `details.action` (какое действие подтвердить), до обработчика
+  запрос не доходит. Проверка идёт после права: оператору
   такие маршруты по-прежнему `403 forbidden`, чужое заведение `404`.
 - Защищены (`@StepUp`, `src/modules/auth/step-up/step-up.decorator.ts`; тест сверяет список):
 
@@ -203,6 +207,14 @@ production `/docs` открыт только при `SWAGGER_ENABLED=true`, по
   | `DELETE /integrations/iiko` | `staff_iiko_disconnected` |
   | `DELETE /organization/{id}` | `staff_organization_deleted` |
   | `DELETE /user/{id}` | `staff_account_deleted` |
+  | `POST /order/{id}/refund/manual` | `staff_refund_marked_manual` |
+  | `POST /organization/{id}/staff` | `staff_operator_invited` |
+  | `POST /organization/{id}/staff/{memberId}/disable` | `staff_operator_revoked` |
+  | `POST /organization/{id}/domains` | `staff_domain_added` |
+  | `POST /organization/{id}/domains/{domainId}/verify` | `staff_domain_verified` |
+  | `PUT /organization/{id}/slug` | `staff_slug_changed` |
+
+  `action` в `POST /auth/step-up` равен событию без префикса `staff_` (`operator_invited`, `slug_changed`…).
 
 - После успешного ответа: строка в `staff_auth_event` (`meta: { action, provider? }`, значений ключей и токенов нет) и
   SMS владельцу нет (DevSMS шлёт только коды). Неуспешное действие не записывается. Списка этих событий в API нет
@@ -276,7 +288,7 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | Право | Что открывает | Владелец | Оператор |
 |---|---|---|---|
 | `account` | свой вход: `GET /user/me`, смена пароля, сессии | ✓ | ✓ |
-| `profile` | свой профиль: `PUT /user/:id` (только свой id), `POST /file/upload` | ✓ | ✓ |
+| `profile` | свой профиль: `PUT /user/:id` (только свой id) | ✓ | ✓ |
 | `orders` | заказы: список, карточка, принять, отклонить, статусы, отмена с причиной | ✓ | ✓ |
 | `couriers`, `shifts` | список курьеров (для назначения) и смены со сверкой (раздел «Курьеры») | ✓ | ✓ |
 | `couriers.manage` | курьеры: добавление, правка, приглашение, отключение | ✓ | — |
@@ -296,11 +308,15 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 
 ### Приглашение оператора
 
-1. Владелец: `POST /organization/{id}/staff` `{ "phone": "+998901234567", "first_name": "Dilshod", "last_name"?: "…" }`
-   → `201` строка сотрудника. Приглашение действует 72 часа; повторное приглашение того же номера своим заведением
-   (открытого, истёкшего или отменённого) продлевает его. Ничего не отправляется: владелец сам говорит оператору
-   открыть дашборд. Номер с аккаунтом (любой сотрудник, в том числе отключённый) или с открытым приглашением другого
-   заведения → `409 phone_taken`. Лимит: 20 приглашений в час на заведение (`429 rate_limited`).
+1. Владелец (step-up `operator_invited`): `POST /organization/{id}/staff`
+   `{ "phone": "+998901234567", "first_name": "Dilshod", "last_name"?: "…" }` → `202` без тела, после ответа список
+   перечитывается. Приглашение действует 24 часа; повторное приглашение того же номера своим заведением (открытого,
+   истёкшего или отменённого) продлевает его. Ничего не отправляется: владелец сам говорит оператору открыть дашборд.
+   Ответ одинаков для любого номера: номер с аккаунтом (любой сотрудник, в том числе отключённый и сам владелец) или с
+   открытым приглашением другого заведения приглашения не получает, в списке его нет, код по нему не уходит (событие
+   `staff_invite_refused`). Лимиты: не больше 10 открытых приглашений на заведение (`429 too_many_invitations`,
+   проверяется до номера; повторное приглашение уже открытого не считается новым) и 20 приглашений в час
+   (`429 rate_limited`).
 2. Оператор: `POST /auth/invitation/code` `{ "phone" }` → `200 { resendAfter, codeLength, expiresIn }`. Ответ, лимиты и
    время одинаковы для любого номера (как `password/forgot`): код уходит по SMS, только если у номера есть открытое
    приглашение и нет аккаунта. Лимиты отправки те же, что у регистрации (на номер и цель `invite`).
@@ -314,10 +330,10 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 - `GET /organization/{id}/staff` → список: владелец первым, затем операторы по дате добавления.
   `{ id, role, status, phone, firstName, lastName, invitedAt, inviteExpiresAt, activatedAt, disabledAt }`;
   `status`: `invited` (ждёт оператора), `expired` (срок вышел, пригласите снова), `active`, `disabled`.
-- `POST /organization/{id}/staff/{memberId}/disable` → `204`. Оператор отключается: аккаунт выключен, все его входы
+- `POST /organization/{id}/staff/{memberId}/disable` (step-up `operator_revoked`) → `204`. Оператор отключается: аккаунт выключен, все его входы
   завершаются сразу, вход и восстановление пароля отвечают как для неизвестного номера. Приглашение отменяется.
   Повтор ничего не меняет (`204`). Владельца отключить нельзя: `403 forbidden`. Чужой `memberId` → `404`.
-  Включения обратно нет: номер отключённого оператора занят (`409 phone_taken` при новом приглашении).
+  Включения обратно нет: номер отключённого оператора занят (новое приглашение его молча не создаёт).
 
 ### Матрица маршрутов
 
@@ -376,7 +392,6 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | GET | `/delivery/regions/{code}` | `venue` |  |  | ✓ | — |
 | GET | `/events/staff` | `orders` |  |  | ✓ | ✓ |
 | GET | `/external-services` | `orders` |  |  | ✓ | ✓ |
-| POST | `/file/upload` | `profile` |  |  | ✓ | ✓ |
 | DELETE | `/integrations/iiko` | `venue` |  | step-up | ✓ | — |
 | GET | `/integrations/iiko` | `venue` |  |  | ✓ | — |
 | POST | `/integrations/iiko/checks` | `venue` |  |  | ✓ | — |
@@ -419,16 +434,17 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | PUT | `/organization/{id}/delivery-settings` | `venue` | `id` |  | ✓ | — |
 | POST | `/organization/{id}/delivery-settings/check` | `venue` | `id` |  | ✓ | — |
 | GET | `/organization/{id}/domains` | `venue` | `id` |  | ✓ | — |
-| POST | `/organization/{id}/domains` | `venue` | `id` |  | ✓ | — |
+| POST | `/organization/{id}/domains` | `venue` | `id` | step-up | ✓ | — |
 | DELETE | `/organization/{id}/domains/{domainId}` | `venue` | `id` |  | ✓ | — |
-| POST | `/organization/{id}/domains/{domainId}/verify` | `venue` | `id` |  | ✓ | — |
+| POST | `/organization/{id}/domains/{domainId}/verify` | `venue` | `id` | step-up | ✓ | — |
 | GET | `/organization/{id}/publication` | `venue` | `id` |  | ✓ | — |
 | POST | `/organization/{id}/publish` | `venue` | `id` |  | ✓ | — |
 | GET | `/organization/{id}/settings` | `venue` | `id` |  | ✓ | — |
 | PUT | `/organization/{id}/settings` | `venue` | `id` |  | ✓ | — |
+| PUT | `/organization/{id}/slug` | `venue` | `id` | step-up | ✓ | — |
 | GET | `/organization/{id}/staff` | `staff` | `id` |  | ✓ | — |
-| POST | `/organization/{id}/staff` | `staff` | `id` |  | ✓ | — |
-| POST | `/organization/{id}/staff/{memberId}/disable` | `staff` | `id` |  | ✓ | — |
+| POST | `/organization/{id}/staff` | `staff` | `id` | step-up | ✓ | — |
+| POST | `/organization/{id}/staff/{memberId}/disable` | `staff` | `id` | step-up | ✓ | — |
 | POST | `/organization/{id}/unpublish` | `venue` | `id` |  | ✓ | — |
 | POST | `/organization/check-slug` | `venue` |  |  | ✓ | — |
 | GET | `/payment-provider` | `venue` |  |  | ✓ | — |
@@ -478,7 +494,7 @@ IP берётся из `X-Forwarded-For` только от доверенног�
 | Метод | Путь | Ответ |
 |---|---|---|
 | GET | `/couriers` | `CourierView[]`: активные первыми |
-| POST | `/couriers` `{ name, phone }` (владелец) | `CourierView`; телефон уже есть у курьера заведения → `409 courier_phone_taken` |
+| POST | `/couriers` `{ name, phone }` (владелец) | `CourierView`; телефон уже есть у активного курьера заведения → `409 courier_phone_taken` (телефон отключённого свободен) |
 | PATCH | `/couriers/{id}` `{ name?, phone? }` (владелец) | `CourierView`; отключённого менять нельзя → `409 courier_inactive` |
 | POST | `/couriers/{id}/invitation` (владелец) | `{ link, expiresAt }` |
 | POST | `/couriers/{id}/disable` (владелец) | `CourierView` |
@@ -490,7 +506,8 @@ disabledAt }`. `linked`: курьер открыл приглашение, бо�
 - **Приглашение.** Одноразовая ссылка `https://t.me/<бот>?start=c_<токен>` на 24 часа; в БД только sha256 токена.
   Новая ссылка гасит прежние неиспользованные. Нужен рабочий бот заведения, иначе `422 telegram_bot_required`;
   отключённому курьеру `409 courier_inactive`. Ссылку и QR дашборд показывает сам, бэкенд ничего не отправляет.
-- **Отключение** действует сразу и обратно не включается (курьера можно добавить заново): бот отказывает кнопкам и
+- **Отключение** действует сразу и обратно не включается (курьера можно добавить заново, его телефон и аккаунт Telegram
+  свободны: уникальны только среди активных курьеров заведения, старая строка остаётся для истории): бот отказывает кнопкам и
   меню, неиспользованные приглашения гаснут, незавершённые заказы снимаются (до «Забрал» курьер просто снимается,
   заказ в пути или у двери возвращается в `ready` от исполнителя `system` с записью `courier_disabled:<id>`, в чат
   филиала уходит срочное сообщение), открытая смена заканчивается и ждёт сверки, курьеру приходит «Доступ отключён».
@@ -507,7 +524,9 @@ disabledAt }`. `linked`: курьер открыл приглашение, бо�
 `ShiftView`: `{ id, courier: { id, name }, status, startedAt, endedAt, endedBy: 'courier' | 'staff' | null,
 activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciledAt }`. Курьер начинает и заканчивает
 смену в боте; одна открытая смена на курьера. Закончить смену нельзя, пока на курьере есть незавершённые заказы (ни в
-боте, ни оператору). Закончившаяся смена получает статус `awaiting_reconciliation`. Закрытие оператором приходит
+боте, ни оператору). Окончание смены и назначение заказа берут одну блокировку строки открытой смены
+(`SELECT … FOR UPDATE`): при одновременных «Закончить смену» и «Назначить» либо заказ назначен и смена осталась
+открытой (`409 courier_has_active_orders`), либо смена закрыта и назначение отклонено (`409 courier_not_on_shift`). Закончившаяся смена получает статус `awaiting_reconciliation`. Закрытие оператором приходит
 курьеру сообщением.
 
 **Сверка наличных** (оператор и владелец):
@@ -651,8 +670,11 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
   телефон и адрес гостя из сообщения убираются. Снятому с заказа курьеру приходит «Заказ №N снят с вас».
 - Кнопку бэкенд принимает, только если нажал активный курьер, назначенный этому заказу; ответ на нажатие:
   «Готово», «Уже отмечено» (повторное нажатие ничего не меняет), «Это не ваш заказ», «Сейчас это действие
-  недоступно», «Эта кнопка только для курьеров ресторана», «Доступ отключён рестораном». Каждый шаг курьера идёт через
+  недоступно», «Заказ уже изменился», «Эта кнопка только для курьеров ресторана», «Доступ отключён рестораном». Каждый шаг курьера идёт через
   автомат заказа и пишется в журнал с исполнителем `courier`.
+- Кнопки несут статус заказа, для которого нарисована карточка (`cr:<действие>:<r|w|p>:<id>[:<причина>]`, `r` = ready,
+  `w` = on_the_way, `p` = problem_at_door, до 57 байт): заказ двигается только из этого статуса, иначе «Заказ уже
+  изменился» и перерисовка карточки; кнопка старого формата без статуса заказ не меняет, а перерисовывает карточку.
 - Язык сообщений: `language_code` Telegram курьера (`ru`, `uz`, `en`; иное → `ru`), обновляется при каждом апдейте.
 - Карточки уходят через очередь `courier-cards` (5 попыток); без очереди (`ORDER_QUEUES=off`) карточки не приходят.
 
@@ -791,7 +813,8 @@ activeOrders, cash: { deliveries, due, card, received, discrepancy }, reconciled
 
 - `refund_manual` — деньги не вернулись сами, нужен человек; `refund.manualReason`: `payme_cabinet` (Payme: возврат
   только из кабинета Payme Business), `provider_rejected` (Click отказал по условиям), `retries_exhausted` (Click не
-  ответил за все повторы), `provider_unknown` (нечего вызывать: нет ключей или id платежа);
+  ответил за все повторы), `provider_unknown` (нечего вызывать: нет ключей, id платежа или ни одной оплаты `paid` у
+  заказа; такой заказ никогда не помечается `refunded` сам);
 - `refunded` — `refund.source`: `provider` (reversal Click, `CancelTransaction` Payme) или `manual` (отметил
   сотрудник: `refundedByStaffId`, `note` до 200 символов, без данных гостя), `refundedAt`;
 - `refund.providerConfirmedAt` — Payme подтвердил возврат (`CancelTransaction`); у возврата, отмеченного вручную
@@ -849,6 +872,13 @@ validation_error`, поле `reason`, код `required`), `refund` по умол
 Выключенный Payme (`is_enabled = false`) по-прежнему принимает `CancelTransaction` и `CheckTransaction` своими
 ключами: это отмена и проверка уже принятых платежей; остальные методы отвечают как при неверном пароле.
 
+**Повторы и гонки вебхуков оплаты.** Оплата, ставшая `paid`, вебхуком больше не отменяется: Click Complete
+перечитывает платёж под блокировкой заказа и самого платежа (`SELECT … FOR UPDATE`), отменяет только платёж в
+`created`. Повторный (в том числе одновременный) Complete уже оплаченного платежа отвечает так же, как первый: `error: 0`
+и тот же `merchant_confirm_id` (не `-4`: любая ошибка на Complete для Click значит «не оплачено»); Prepare по
+оплаченному заказу по-прежнему `-4`. Повторный (и одновременный) `PerformTransaction` Payme отвечает результатом
+первого (`state 2`, тот же `perform_time`). Заказ переходит в `pending_acceptance` один раз.
+
 Второй `CreateTransaction` по заказу с открытой транзакцией → `-31008` (страница песочницы Payme). Повтор оплаты
 (`POST /orders/{id}/payment/retry`) закрывает открытую транзакцию прошлой попытки у себя: `state -1`, `reason 4`;
 `CheckTransaction` отдаёт это состояние.
@@ -863,7 +893,7 @@ validation_error`, поле `reason`, код `required`), `refund` по умол
 **Уведомления** о `refund_manual` (без данных гостя: номер заказа и сумма): в чат филиала заказа (платформенный бот,
 что делать простыми словами) и web push (`event: refund_manual`, «№N: нужен возврат S»); повтор раз в сутки, пока
 оплата в `refund_manual` (одно отложенное задание `reminder` в очереди `order-refunds`, оно перечитывает статус и
-ставит следующее); копия в ops-чат платформы при `retries_exhausted`. У `payme_cabinet` в чате ссылка на кабинет
+ставит следующее); копия в ops-чат платформы при `retries_exhausted` и `provider_unknown`. У `payme_cabinet` в чате ссылка на кабинет
 Payme Business, только если задан `PAYME_CABINET_URL`.
 
 Гостю о возврате: бот заведения (Mini App) и таймлайн заказа (сайт). В боте: сообщение об отмене (и о возврате в
@@ -886,9 +916,14 @@ Payme Business, только если задан `PAYME_CABINET_URL`.
 | POST | `/push/subscriptions` `{ endpoint, keys: { p256dh, auth }, userAgent?, branchIds? }` | `204`; тело = `PushSubscription.toJSON()` + `navigator.userAgent` + выбор филиалов устройства |
 | DELETE | `/push/subscriptions` `{ endpoint }` | `204` |
 
-- Право `orders` (владелец и оператор). `endpoint` только `https`, до 1000 символов; ключи base64url; лишние поля → `400`.
-- Подписка одна на `endpoint`: повторная подписка обновляет ключи; другой сотрудник, вошедший в том же браузере,
-  забирает её себе (уведомления получает тот, кто вошёл сейчас).
+- Право `orders` (владелец и оператор). `endpoint` только `https` на хосте push-сервиса браузера: `fcm.googleapis.com`,
+  `*.push.services.mozilla.com`, `*.notify.windows.com`, `web.push.apple.com` (точное имя или поддомен), без логина и
+  порта, до 1000 символов; другой адрес → `400 validation_error` (поле `endpoint`). Ключи base64url; лишние поля → `400`.
+  Сервер отправляет только на адреса, которые разрешаются в публичные IP.
+- Подписка одна на `endpoint`: повторная подписка тем же сотрудником обновляет ключи. `endpoint`, который уже
+  принадлежит другому сотруднику или заведению → `403 forbidden` (дашборд снимает подписку при выходе). Лимиты: 10
+  подписок на сотрудника (старейшая подписка этого сотрудника удаляется) и 50 на заведение (то же; если у сотрудника
+  нет более старых, `429 rate_limited`, новая не сохраняется).
 - Филиал устройства: `branchIds` (до 50 уникальных UUID филиалов своего заведения; пусто или нет поля = все филиалы).
   Привязки оператора к филиалу нет: фильтр хранится у устройства (`branch_ids` в подписке), заказ филиала X приходит
   подпискам с пустым списком или со списком, где есть X. `POST` задаёт состояние устройства целиком: повторный запрос
@@ -983,7 +1018,7 @@ data: {"reason":"token_expired"}
 - Ошибки до открытия потока — обычные JSON-ошибки: `401`, `404 not_found` (филиал другого заведения, неизвестная или
   истёкшая сессия проверки), `400 validation_error` (`branchId` не UUID), `429 rate_limited` с `retryAfter`.
 - Лимиты на процесс API: 5 потоков на сотрудника, 3 на гостя заведения, 50 потоков сотрудников на IP; у
-  `/events/guest` свой счёт IP: `LIVE_GUEST_IP_LIMIT` (1000, страницы заказов гостей за одним адресом оператора); у `/events/public` свои: `LIVE_PUBLIC_IP_LIMIT` (1000 на IP, мобильные операторы делят адрес) и общий потолок `LIVE_PUBLIC_MAX_STREAMS` (5000 на процесс); сверх лимита `429 rate_limited` с `retryAfter`, клиент молча повторяет через 5 минут.
+  `/events/guest` свой счёт IP: `LIVE_GUEST_IP_LIMIT` (1000, страницы заказов гостей за одним адресом оператора); у `/events/public` свои: `LIVE_PUBLIC_IP_LIMIT` (1000 на IP, мобильные операторы делят адрес) и общий потолок `LIVE_PUBLIC_MAX_STREAMS` (5000 на процесс); сверх лимита `429 rate_limited` с `retryAfter`, клиент молча повторяет через 5 минут. Публичный поток, который не читает (буфер сокета переполнен, `write()` вернул `false`), сервер закрывает; клиент переподключается и перечитывает данные.
 - Поток не держит транзакций и соединений с БД; после открытия ничего не читает.
 
 | Событие | Поток | `data` | Когда |
@@ -1183,31 +1218,50 @@ data: {"reason":"token_expired"}
 ### Удаление аккаунта гостя и сроки хранения
 
 `DELETE /customers/me` (токен гостя, `X-Tenant-Id`) → `204`. Обезличивание сразу, одной транзакцией
-(`CustomerAnonymizerService.deleteGuest`):
-- `customer`: `deleted_at`, `phone`, `name`, `telegram_id`, `language` → `null`; адреса удаляются; все входы (сессии)
-  удаляются; в журнале входов гостя обнуляются маска телефона, IP и User-Agent.
-- Прошлые заказы гостя: `phone`, `comment`, `address_snapshot`, `guest_telegram_id`, `guest_telegram_bot_id` → `null`.
-  Состав, суммы, статусы и даты остаются для отчётов заведения. Владелец и оператор видят такой заказ с `phone: null`
-  и `customer: { name: null, phone: null }`.
+(`CustomerAnonymizerService.deleteGuest`; вызывает `GuestDeletionService`):
+- `customer`: `deleted_at`, `phone`, `name`, `telegram_id`, `language`, `telegram_unreachable_*` → `null`; адреса
+  удаляются; все входы (сессии) удаляются; в журнале входов гостя обнуляются маска телефона, IP и User-Agent.
+- Прошлые заказы гостя (`clearOrderPii`): `phone`, `comment`, `address_snapshot`, `guest_telegram_id`,
+  `guest_telegram_bot_id`, `door_problem_reason`, `refund_note` → `null`; `cancel_reason` → `null`, если это текст
+  человека (коды платформы `SYSTEM_CANCEL_REASONS`: `declined`, `no_response`, `customer_cancelled`, `payment_refunded`,
+  `pos_cancelled`, `payment_expired` остаются); в журнале заказа (`order_status_event.note`) причина отмены и возврата
+  в ресторан от `restaurant` → `null`, заметка ручного возврата `refund_manual_done: <текст>` → `refund_manual_done`;
+  у передачи в iiko (`pos_order`) улица и дом → `null`. Состав, суммы, статусы, даты и коды остаются для отчётов
+  заведения. Владелец и оператор видят такой заказ с `phone: null` и `customer: { name: null, phone: null }`.
+- После коммита каждый живой вход гостя (`sid`) попадает в денилист на срок жизни access-токена (`sid:revoked:<sid>`,
+  как при выходе): старый токен сразу получает `401 invalid_token`, открытые потоки событий гостя закрываются.
+- После коммита сообщения бота с данными гостя правятся на «Данные гостя удалены» (очередь `guest-message-erasure`,
+  задание на заказ, до 8 попыток при 429, 5xx и обрыве; best effort, ошибки Telegram в лог с id заказа): карточка в чате
+  филиала (`customer_order.tg_chat_id`/`tg_message_id`, платформенный бот) и карточки курьеров (`courier_card`, бот
+  заведения, язык курьера). Не правятся: напоминания и тревоги в чате филиала и сообщения гостю в Mini App (в них нет
+  данных гостя: номер, статус, имя курьера), карточка в чате, который стал супергруппой (старое сообщение больше не
+  редактируется), сообщения, которые Telegram не даёт редактировать; при `ORDER_QUEUES=off` задания не ставятся.
 - Есть незавершённые заказы (включая `awaiting_payment` и `payment_failed`) → `409 has_active_orders`,
   `details.activeOrders`; ничего не меняется. Гость, которого уже нет → `404 not_found`.
 - Повторный вход тем же номером создаёт нового гостя (уникальность `заведение + телефон` только среди
-  неудалённых). Токен доступа действует до истечения, но все запросы с ним видят гостя как несуществующего.
+  неудалённых).
 - Отметка о согласии на политику не хранится (решение юриста впереди).
 
 Сроки хранения: ежедневная задача BullMQ `privacy-retention` в 03:00 по Asia/Tashkent (`modules/privacy`), пакетами по
 500, идемпотентна, итог одной строкой в лог (`ORDER_QUEUES=off` её не запускает):
-- завершённые заказы старше `ORDER_PII_RETENTION_DAYS` (365 по умолчанию) обезличиваются, как выше (гость остаётся);
+- заказы в любом статусе, созданные раньше `ORDER_PII_RETENTION_DAYS` (365 по умолчанию) назад, обезличиваются, как
+  выше (гость остаётся), и их сообщения бота правятся той же очередью;
+- гости без входа (`last_login_at`, у не входивших `created_at`) и без заказов дольше того же срока обезличиваются, как
+  при удалении аккаунта (адреса и сессии удаляются, `deleted_at` ставится; тот же номер потом входит как новый гость);
 - `staff_auth_event` и журнал входов гостя `customer_auth_event` старше 90 дней, `staff_session` и `customer_session`,
   истёкшие более 7 дней назад, удаляются;
 - заявки с лендинга (`application`) старше `APPLICATION_RETENTION_DAYS` (365) удаляются.
 
 Ручное удаление до запросов через интерфейс: `npm run privacy:delete-guest -- --tenant <id|slug> --phone +998…
 [--apply]` (по умолчанию пробный запуск без записи; на сервере `infra/docs/DEPLOY.md`, «Удаление данных гостя»).
+С `--apply` скрипт через Redis (`REDIS_URL`) кладёт входы гостя в денилист, закрывает его потоки и ставит правку
+сообщений бота (правит процесс api); без Redis печатает предупреждение и только обезличивает.
 
 `DELETE /organization/:id` (step-up) удаляет заведение жёстко, каскадом по внешним ключам: вместе с переводами, меню,
 гостями, адресами, заказами и их составом и платежами, филиалами, курьерами, доменами, ботом, платёжными ключами и
-интеграцией iiko (её расписания снимаются). Есть незавершённые заказы (любой нефинальный статус, включая
+интеграцией iiko (её расписания снимаются). В той же транзакции удаляются аккаунты сотрудников заведения (владелец и
+операторы), у которых не осталось другого заведения: их входы завершаются сразу (access-токены перестают работать,
+потоки событий закрываются), номер свободен для новой регистрации. Есть незавершённые заказы (любой нефинальный статус, включая
 `awaiting_payment` и `payment_failed`) → `409 has_active_orders`, `details.activeOrders`, ничего не удаляется.
 Удалённое остаётся в бэкапах до 5 недель.
 
@@ -1284,7 +1338,7 @@ data: {"reason":"token_expired"}
   шаблона кнопка не ставится (`{ status: "skipped", code: "platform_misconfigured", feature: "delivery_link" }`),
   остальное применяется.
 - Кнопка перенастраивается сама, в фоне и без влияния на ответ: подключение бота, смена режима
-  (`PUT /organization/:id/channels`), смена slug (`PUT /organization/:id`), подтверждение и удаление подтверждённого
+  (`PUT /organization/:id/channels`), смена slug (`PUT /organization/:id/slug`), подтверждение и удаление подтверждённого
   домена. Каждый раз отправляется полное нужное состояние (повтор безвреден); ошибки Telegram только в лог и в
   `lastSync`. Правка названия, описания или языков заведения профиль бота сама не меняет: применить вручную
   (`PUT .../profile` или `sync`).
@@ -1822,8 +1876,8 @@ miniapp_required` / `miniapp_init_data_invalid`, «Mini App и режимы до
 | Запрос | Ответ |
 |---|---|
 | `GET /organization/:id/domains` | `200 { platformHost, primaryDomain, limit, items: [домен] }` |
-| `POST /organization/:id/domains { host }` | `201` домен (`pending`; при `DOMAIN_VERIFY_SKIP=true` сразу `verified`) |
-| `POST /organization/:id/domains/:domainId/verify` | `200` домен; уже подтверждённый отвечает как есть, без проверки |
+| `POST /organization/:id/domains { host }` (step-up `domain_added`) | `201` домен (`pending`; при `DOMAIN_VERIFY_SKIP=true` сразу `verified`) |
+| `POST /organization/:id/domains/:domainId/verify` (step-up `domain_verified`) | `200` домен; уже подтверждённый отвечает как есть, без проверки |
 | `DELETE /organization/:id/domains/:domainId` | `204` |
 
 ```json
@@ -1892,7 +1946,7 @@ miniapp_required` / `miniapp_init_data_invalid`, «Mini App и режимы до
 | `GET /integrations/iiko` | `200` статус (ниже); без интеграции и после отключения `connected: false`, `status: null`, `steps: null` |
 | `PUT /integrations/iiko/key { apiKey }` | `200` статус + `organizations: [{ id, name }]`. Ключ проверяется получением маркера; при одной организации она выбирается сразу. Повторный ввод заменяет ключ; у `needs_reconnect` рабочий ключ возвращает `active` и снимает тревогу `key_revoked`; после отключения шаги начинаются заново (`draft`) |
 | `GET /integrations/iiko/organizations` | `200 { organizations }` |
-| `PUT /integrations/iiko/organization { externalOrgId }` | `200` статус; способ адреса организации читается сразу (`addressFormat`). Смена организации сбрасывает связи; у включённой интеграции смена запрещена (`pos_links_invalid`, поле `externalOrgId`, `disconnect_first`) |
+| `PUT /integrations/iiko/organization { externalOrgId }` | `200` статус; способ адреса организации читается сразу (`addressFormat`). Смена организации сбрасывает связи; у включённой интеграции смена запрещена (`pos_links_invalid`, поле `externalOrgId`, `disconnect_first`). Организация iiko, уже подключённая у другого заведения (интеграция не `disconnected`), отвечает `422 pos_links_invalid`, поле `externalOrgId`, код `organization_in_use` (частичный уникальный индекс, гонка двух запросов даёт тот же ответ) |
 | `GET /integrations/iiko/dictionaries` | `200 { terminalGroups: [{ id, name, isAlive }], paymentTypes: [{ id, name, kind }], externalMenus: [{ id, name }], priceCategories: [{ id, name }], serviceItems: [{ itemId, name, sizes: [{ id, name }], openPrice }] }`. Пустой `externalMenus`: в iiko нет внешнего меню, дашборд показывает инструкцию по настройке. `serviceItems` (кандидаты для «Доставки») пусты, пока не выбрано внешнее меню |
 | `PUT /integrations/iiko/links` | `200` статус. Тело: `{ externalMenuId, priceCategoryId?, branches: [{ branchId, terminalGroupId, priceCategoryId? }], payments: [{ method: cash \| card \| online, paymentTypeId }], deliveryItem?: { itemId, sizeId? } }`; заменяет все связи |
 | `POST /integrations/iiko/menu/preview` | `200 { pairs: [{ productId, productTitle, itemId, itemName, byName }], newItems: [{ itemId, name }], unmatched: [{ productId, title }] }` |
@@ -1978,7 +2032,8 @@ menuImportedAt, menuImportError, stopListUpdatedAt, enabledAt }`.
   скачивается повторно; фото, загруженное владельцем, важнее фото iiko. Неудачное фото пропускается.
 - Адрес фото приходит из меню заведения, поэтому не доверяется: https в production, хост из `IIKO_IMAGE_HOSTS` (если
   список задан), только публичные IP (не приватные, не loopback, не link-local и метаданные облака, не CGNAT, не
-  multicast; IPv4 внутри IPv6 проверяется как IPv4): IP-адрес в ссылке проверяется до запроса, имя после DNS (все
+  multicast, не диапазоны документации, тестов и особого назначения, не IPv6-формы с вшитым IPv4: NAT64 `64:ff9b::/96`,
+  6to4 `2002::/16`, `::a.b.c.d`; IPv4 внутри `::ffff:` проверяется как IPv4): IP-адрес в ссылке проверяется до запроса, имя после DNS (все
   адреса ответа, соединение идёт на проверенный). Редиректы до 3, каждый проверяется заново. Вне production фото с
   того же адреса, что `IIKO_API_BASE_URL` (фейк iiko тестов на loopback), проверку IP пропускают; в production нет.
 - Имя изменилось в iiko: перевод на языке iiko перезаписывается, остальные переводы получают `stale: true` («перевод
@@ -2132,16 +2187,27 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 права»). Любой id чужой организации (в пути или в теле: `category_id`,
 `product_id`, `additional_product_group_id`, id переводов, `organizationId`...) отвечает `404`, как несуществующий.
 
-- `/user/:id`: только свой id. Пароль меняется через `POST /auth/password/change` (8–72 символа).
+- `/user/:id`: только свой id. Пароль меняется через `POST /auth/password/change` (8–72 символа). `DELETE /user/:id`
+  (step-up `account_deleted`) владельцу заведения отвечает `409 owner_has_organization`: сначала удаляется заведение
+  (`DELETE /organization/:id`), аккаунт уходит вместе с ним.
 - `/organization/:id` (GET, PUT, DELETE) и `/organization/:id/settings`: только своя. `PUT` и `DELETE` сбрасывают
   кэш заведения (имя, slug) в своём процессе.
 - `name` (регистрация, создание и `PUT /organization/:id`): после обрезки пробелов 2–100 символов, иначе
   `400 validation_error` с полем `name`. Ранее сохранённые пустые названия читаются без ошибок (чеклист: `venue_name` = `todo`).
-- `slug` в `PUT /organization/:id` и `POST /organization/check-slug`: 3–63 символа `a-z`, `0-9` и одиночные
+- Slug меняется только `PUT /organization/:id/slug` `{ "slug" }` (step-up `slug_changed`) → `200 { slug }`; тот же slug
+  ничего не меняет. `PUT /organization/:id` поле `slug` не принимает (`400 validation_error`, неизвестное поле). После
+  смены ревалидируются страницы старого и нового адреса, кнопка меню бота перенастраивается.
+- `slug` в `PUT /organization/:id/slug` и `POST /organization/check-slug`: 3–63 символа `a-z`, `0-9` и одиночные
   дефисы между словами, не похож на UUID и не из зарезервированных имён (`www`, `api`, `app`, `qr`, `order`,
-  `dashboard`, `admin`, `staging` и др.: slug становится поддоменом `{slug}.xmenu.uz`); иначе `400 invalid_slug`. Занят другим заведением → `409 slug_taken`.
+  `dashboard`, `admin`, `staging` и др.: slug становится поддоменом `{slug}.xmenu.uz`); иначе `400 invalid_slug` (`check-slug`) или `400 validation_error` с полем `slug` (смена). Занят другим заведением → `409 slug_taken`.
 - `/category/for-select/:organizationId`: только свой id. В `POST /category` (`organization_id`) и
   `PATCH /category/index` (`organizationId`) эти поля необязательны и должны совпадать со своей организацией.
+- Границы данных меню (`product/dto/menu-limits.ts`), нарушение → `400 validation_error` с полем: цены блюд и допов
+  целые 0…100 000 000; переводы блюд, допов и категорий поэлементно: `lang` из `ru`, `uz`, `en`, название непустое до
+  120 символов, описание до 2000, в списке не больше 3 элементов, неизвестное поле внутри перевода → 400 (например
+  `translations[0].lang`). В переводах категорий `id` и `stale` принимаются и не читаются (перевод ищется по `lang`).
+- `PATCH /category/:id/activate` и `PATCH /product/:id/activate`: тело ровно `{ "is_active": true | false }`;
+  строка, объект или лишнее поле → `400 validation_error` (раньше доходило до базы и давало `500`).
 - `POST /additional-product/group`: `product_id` необязателен (группа создаётся до блюда и привязывается через
   `additional_product_group_ids` в `POST /product`); группа принадлежит организации, которая её создала.
 
@@ -2149,7 +2215,7 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 
 ## Загрузка файлов, перевод, заявки, фильтр блюд
 
-- `POST /file/upload` (multipart, поле `file`): только с токеном владельца. Принимаются JPEG, PNG, GIF, WebP;
+- Загрузки изображений (отдельного маршрута `POST /file/upload` нет: он создавал файл без владельца, который никто не чистил). Принимаются JPEG, PNG, GIF, WebP;
   тип определяется по содержимому, а не по имени и MIME. SVG и всё остальное: `400`. Размер ограничен `UPLOAD_MAX_BYTES`
   (по умолчанию 5 МБ): больше → `413`. Файл пишется на диск под случайным именем с расширением по типу и только после
   проверок. Те же правила действуют для логотипа и баннера (`PUT /organization/:id`), фото блюд (`POST/PATCH /product…`)
@@ -2165,7 +2231,11 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 - `POST /translation`: только с токеном владельца. Лимит на пользователя: `TRANSLATION_RATE_LIMIT` запросов за
   `TRANSLATION_RATE_WINDOW_SECONDS` (по умолчанию 30 за 600 с) и отдельный лимит на IP клиента (все владельцы за ним):
   `TRANSLATION_IP_RATE_LIMIT` за `TRANSLATION_IP_RATE_WINDOW_SECONDS` (60 за 600 с); сверх любого лимита `429` с
-  `code: rate_limited` и `retryAfter`.
+  `code: rate_limited` и `retryAfter`. Суточные потолки (сутки по Ташкенту): `TRANSLATION_DAILY_LIMIT_TENANT` на
+  заведение (200) и `TRANSLATION_DAILY_LIMIT_PLATFORM` на платформу (2000), на 80% одна тревога в ops-чат за сутки,
+  сверх потолка `429 translation_limit` с `retryAfter` до полуночи по Ташкенту и ещё одна тревога. Неизвестный
+  `promptName` → `400 validation_error` (поле `promptName`, код `unknown_prompt`), запрос к модели не уходит и потолок не
+  тратится; ответ модели ограничен 1500 токенами.
   `text` до `TRANSLATION_MAX_TEXT` символов (2000), `promptName` до 100: иначе `400`. Сбой модели:
   `502 translation_failed`. Без `OPENAI_API_KEY` бэкенд стартует, а перевод отвечает `503 platform_misconfigured` (`feature: translation`).
 - `GET /application`: только платформенные администраторы (`PLATFORM_ADMIN_USER_IDS`, пусто = никто): остальным `403`.

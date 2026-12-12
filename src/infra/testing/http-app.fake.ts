@@ -14,6 +14,7 @@ import { StaffSessionService } from 'src/modules/auth/services/staff-session.ser
 import { STAFF_TOKEN } from 'src/modules/auth/jwt.service';
 import { StepUpGuard } from 'src/modules/auth/step-up/step-up.guard';
 import { StepUpTokenService } from 'src/modules/auth/step-up/step-up-token.service';
+import type { StepUpAction } from 'src/modules/auth/step-up/step-up.decorator';
 import { StepUpAuditInterceptor } from 'src/modules/auth/step-up/step-up-audit.interceptor';
 import { OwnerSecurityNotifier } from 'src/modules/auth/step-up/owner-security-notifier.service';
 
@@ -41,9 +42,13 @@ export function staffToken(
   });
 }
 
-/** X-Step-Up-Token for a staff user of createHttpApp() (same login as staffToken() unless `sid` is given). */
-export function stepUpToken(userId: string, sid = `sid-${userId}`): string {
-  return stepUpTokens.issue(userId, sid).token;
+/** X-Step-Up-Token of one action for a staff user of createHttpApp() (same login as staffToken() unless `sid` is given). */
+export function stepUpToken(
+  userId: string,
+  action: StepUpAction,
+  sid = `sid-${userId}`,
+): string {
+  return stepUpTokens.issue(userId, sid, action).token;
 }
 
 /** Records the critical actions instead of the audit and the SMS, unless a spec brings its own OwnerSecurityNotifier. */

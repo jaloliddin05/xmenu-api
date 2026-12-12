@@ -15,6 +15,7 @@ import {
 import { CreateCategoryDto, MoveCategoryDto, UpdateCategoryDto } from './dto';
 import { ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CategoryService } from './services/category.service';
+import { SetActiveDto } from '../product/dto/set-active.dto';
 import {
   requireStaffOrganizationId,
   type StaffRequest,
@@ -98,23 +99,11 @@ export class CategoryController {
   @StaffAccess('venue')
   @Patch(':id/activate')
   @ApiOperation({ summary: 'Method: activate/deactivate category' })
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        isActive: {
-          type: 'boolean',
-          example: true,
-          description: 'Set true to activate, false to deactivate category',
-        },
-      },
-      required: ['is_active'],
-    },
-  })
+  @ApiBody({ type: SetActiveDto })
   @HttpCode(HttpStatus.OK)
   async activateCategory(
     @Param('id') id: string,
-    @Body('is_active') is_active: boolean,
+    @Body() { is_active }: SetActiveDto,
     @Req() req: StaffRequest,
   ) {
     return await this.categoryService.updateIsActive(

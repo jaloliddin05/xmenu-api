@@ -1,6 +1,7 @@
 import {
   CLICK_ERROR,
   ClickOrder,
+  ClickPaidResult,
   ClickPayment,
   ClickProtocol,
   ClickRequest,
@@ -38,17 +39,20 @@ class MemoryStore implements ClickStore {
     this.payments.push(p);
     return p;
   }
-  async markPaid(p: ClickPayment) {
-    if (this.failNextMarkPaid) {
+  /** Like PrismaClickStore.markPaid under its locks: the payment's and the order's state as they are now */
+  async markPaid(p: ClickPayment): Promise<ClickPaidResult> {
+    if (p.status === 'paid' || p.status === 'refunded') return 'already_paid';
+    if (p.status !== 'created') return 'cancelled';
+    const o = this.orders.get(p.orderId)!;
+    if (this.failNextMarkPaid || !o.payable) {
       p.status = 'cancelled';
-      return false;
+      return 'cancelled';
     }
     p.status = 'paid';
     this.paidOrders.push(p.orderId);
-    const o = this.orders.get(p.orderId)!;
     o.paid = true;
     o.payable = false;
-    return true;
+    return 'paid';
   }
   async markCancelled(p: ClickPayment) {
     p.status = 'cancelled';
@@ -121,12 +125,35 @@ describe('ClickProtocol', () => {
     expect(done.error).toBe(0);
     expect(store.paidOrders).toEqual(['order-1']);
 
+    // A repeat answers as the first one did (Click takes any error to a Complete as "not paid"; audit B-02)
     const again = await click.handle(
       'complete',
       req({ action: '1', merchant_prepare_id: '101' }),
     );
-    expect(again.error).toBe(CLICK_ERROR.ALREADY_PAID);
+    expect(again).toEqual(done);
+    expect(again.merchant_confirm_id).toBe(101);
     expect(store.paidOrders).toEqual(['order-1']); // not paid twice
+    expect(store.payments[0].status).toBe('paid');
+  });
+
+  it('a Complete that finds the payment paid by a parallel one under the lock answers success, never cancels', async () => {
+    const { store, click } = setup();
+    await click.handle('prepare', req({ action: '0' }));
+    // Both Completes read the payment `created`; the other one pays it before this one takes the lock
+    const markPaid = store.markPaid.bind(store);
+    store.markPaid = async (p) => {
+      await markPaid({ ...p });
+      p.status = 'paid';
+      return markPaid(p);
+    };
+    const done = await click.handle(
+      'complete',
+      req({ action: '1', merchant_prepare_id: '101' }),
+    );
+    expect(done.error).toBe(CLICK_ERROR.OK);
+    expect(done.merchant_confirm_id).toBe(101);
+    expect(store.payments[0].status).toBe('paid');
+    expect(store.paidOrders).toEqual(['order-1']);
   });
 
   it('a repeated prepare returns the same prepare id (no second transaction)', async () => {

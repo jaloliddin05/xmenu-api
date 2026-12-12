@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { rateLimitKeyIp } from 'src/infra/http/request-helpers';
 import type Redis from 'ioredis';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
@@ -69,7 +70,7 @@ export class CustomerAuthService {
       const { resendAfter, delayed } = await this.otp.requestDelivery(
         tenant,
         phone,
-        ctx.ip,
+        rateLimitKeyIp(ctx.ip),
         'customer',
         ctx.lang,
       );
@@ -129,8 +130,16 @@ export class CustomerAuthService {
       throw new AppException('invalid_code');
 
     await this.rateLimit.hit([
-      { key: `verify:rl:${phone}:${ctx.ip}`, limit: 10, ttlSeconds: 900 },
-      { key: `verify:rl:ip:${ctx.ip}`, limit: 60, ttlSeconds: 900 },
+      {
+        key: `verify:rl:${phone}:${rateLimitKeyIp(ctx.ip)}`,
+        limit: 10,
+        ttlSeconds: 900,
+      },
+      {
+        key: `verify:rl:ip:${rateLimitKeyIp(ctx.ip)}`,
+        limit: 60,
+        ttlSeconds: 900,
+      },
     ]);
 
     await this.otp.consume(tenant.id, phone, code, {
@@ -194,7 +203,11 @@ export class CustomerAuthService {
     ctx: RequestCtx,
   ): Promise<TokenPair & { user: CustomerUser }> {
     await this.rateLimit.hit([
-      { key: `reg:rl:ip:${ctx.ip}`, limit: 20, ttlSeconds: 3600 },
+      {
+        key: `reg:rl:ip:${rateLimitKeyIp(ctx.ip)}`,
+        limit: 20,
+        ttlSeconds: 3600,
+      },
     ]);
 
     const claims = this.tokens.verifyRegistration(
@@ -281,7 +294,11 @@ export class CustomerAuthService {
     ctx: RequestCtx,
   ): Promise<TokenPair> {
     await this.rateLimit.hit([
-      { key: `refresh:rl:ip:${ctx.ip}`, limit: 60, ttlSeconds: 60 },
+      {
+        key: `refresh:rl:ip:${rateLimitKeyIp(ctx.ip)}`,
+        limit: 60,
+        ttlSeconds: 60,
+      },
     ]);
     return this.sessions.refresh(refreshToken, tenant.id, ctx);
   }

@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../_prisma/prisma.service';
 import { UpdateUserDto } from './dto';
 import { FileService } from '../file/file.service';
+import { AppException } from 'src/infra/errors/app-exception';
 import {
   STAFF_USER_INCLUDE,
   toStaffUser,
@@ -53,8 +54,22 @@ export class UserService {
     return toStaffUser(user);
   }
 
+  /**
+   * Deletes a staff account. The owner of a venue is refused (409 owner_has_organization): the venue would stay
+   * open with nobody to manage it. Deleting the venue (DELETE /organization/:id) takes the account with it.
+   */
   async delete(id: string) {
-    return toStaffUser(await this.prismaService.user.delete({ where: { id } }));
+    return toStaffUser(
+      await this.prismaService.$transaction(async (tx) => {
+        const user = await tx.user.findUnique({
+          where: { id },
+          select: { membership: { select: { role: true } } },
+        });
+        if (user?.membership?.role === 'owner')
+          throw new AppException('owner_has_organization');
+        return tx.user.delete({ where: { id } });
+      }),
+    );
   }
 
   async updateImage(file: Express.Multer.File, id: string) {

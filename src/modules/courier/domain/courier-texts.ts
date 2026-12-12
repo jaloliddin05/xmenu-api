@@ -58,8 +58,12 @@ export interface CourierTexts {
   alreadyDone: string;
   notYours: string;
   notAvailable: string;
+  /** A button of a card that is out of date: the order is no longer in the status the card showed */
+  orderChanged: string;
   // short events
   unassigned: (n: number) => string;
+  /** The card of an order whose guest deleted the account or whose personal data expired */
+  guestDataErased: (n: number) => string;
   // delivery timers
   pickupReminder: (n: number) => string;
   doorWaitOver: (n: number) => string;
@@ -155,7 +159,9 @@ export const COURIER_TEXTS: Record<CourierLang, CourierTexts> = {
     alreadyDone: 'Уже отмечено',
     notYours: 'Это не ваш заказ',
     notAvailable: 'Сейчас это действие недоступно',
+    orderChanged: 'Заказ уже изменился',
     unassigned: (n) => `Заказ №${n} снят с вас`,
+    guestDataErased: (n) => `Заказ №${n}\nДанные гостя удалены`,
     pickupReminder: (n) =>
       `⏰ Заказ №${n} готов и ждёт вас. Заберите его и нажмите «Забрал».`,
     doorWaitOver: (n) =>
@@ -230,7 +236,9 @@ export const COURIER_TEXTS: Record<CourierLang, CourierTexts> = {
     alreadyDone: 'Allaqachon belgilangan',
     notYours: 'Bu sizning buyurtmangiz emas',
     notAvailable: 'Hozir bu amal mavjud emas',
+    orderChanged: 'Buyurtma allaqachon oʻzgargan',
     unassigned: (n) => `№${n} buyurtma sizdan olindi`,
+    guestDataErased: (n) => `№${n} buyurtma\nMehmon ma'lumotlari o'chirildi`,
     pickupReminder: (n) =>
       `⏰ №${n} buyurtma tayyor va sizni kutmoqda. Uni olib, «Oldim» tugmasini bosing.`,
     doorWaitOver: (n) =>
@@ -305,7 +313,9 @@ export const COURIER_TEXTS: Record<CourierLang, CourierTexts> = {
     alreadyDone: 'Already marked',
     notYours: 'This is not your order',
     notAvailable: 'This action is not available now',
+    orderChanged: 'The order has already changed',
     unassigned: (n) => `Order #${n} was taken off you`,
+    guestDataErased: (n) => `Order #${n}\nGuest data deleted`,
     pickupReminder: (n) =>
       `⏰ Order #${n} is ready and waiting for you. Pick it up and press "Picked up".`,
     doorWaitOver: (n) =>

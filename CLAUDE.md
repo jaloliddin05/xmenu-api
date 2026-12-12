@@ -27,12 +27,12 @@ Env: см. `.env.example` (полный; тест сверяет его со с�
 `TELEGRAM_API_BASE_URL` (база всех вызовов Bot API, `infra/telegram/telegram-api-url.ts`; фейк в тестах и e2e, в production только
 `https://api.telegram.org`), `IIKO_APP_ID` + `IIKO_CLIENT_SECRET` (приложение интегратора iiko, одно на платформу; без
 них `platform_misconfigured`, `feature: pos`), `IIKO_API_BASE_URL` (`infra/iiko/iiko-api-url.ts`; фейк в тестах, в production
-только `https://` на хосте из `IIKO_OFFICIAL_API_HOSTS`), `IIKO_IMAGE_HOSTS` (хосты фото меню iiko, пусто = любой публичный), `OPS_CHAT_ID`, `ORDER_QUEUES`,
+только `https://` на хосте из `IIKO_OFFICIAL_API_HOSTS`), `IIKO_IMAGE_HOSTS` (хосты фото меню iiko, пусто = любой публичный; в production пустое значение даёт предупреждение при старте), `IIKO_IMAGE_MAX_COUNT` + `IIKO_IMAGE_MAX_TOTAL_MB` (потолок фото на один импорт меню, по 300; остальное ждёт следующего импорта), `OPS_CHAT_ID`, `ORDER_QUEUES`,
 `ORDER_ACTIVE_LIMIT_PER_CUSTOMER` + `ORDER_HOURLY_LIMIT_PER_CUSTOMER` (лимиты заказов гостя), `PAYMENT_FAILED_TTL_HOURS` (через сколько часов брошенный `payment_failed` отменяется, 24), `REFUND_RETRY_DELAYS_SECONDS` + `REFUND_REMINDER_SECONDS` + `REFUND_SWEEP_SECONDS` + `REFUND_STALE_SECONDS` (паузы повторов возврата Click, напоминание и подметальщик; по умолчанию 2/5/10/13 минут, 24 ч, 15 и 45 минут, сокращает только стек e2e), `PAYME_CABINET_URL` (ссылка на кабинет Payme в чате филиала, пусто = без ссылки), `ORDER_PII_RETENTION_DAYS` + `APPLICATION_RETENTION_DAYS` (сроки хранения ПДн, по 365), `SMS_DAILY_LIMIT_PLATFORM` +
 `SMS_DAILY_LIMIT_TENANT` (суточные потолки SMS, в production обязательны), `DEVSMS_API_KEY` + `DEVSMS_BASE_URL` +
 `DEVSMS_WEBHOOK_SECRET` + `SMS_BALANCE_ALERT_THRESHOLD` (провайдер devsms, раздел «SMS»), `SWAGGER_ENABLED`,
 `MINIAPP_URL`, `CLICK_MERCHANT_API_BASE_URL` (база Merchant API Click для возвратов, `payment/domain/click-api-url.ts`; фейк в
-тестах, в production только `https://api.click.uz`), `UPLOAD_MAX_BYTES`, `PLATFORM_ADMIN_USER_IDS`, `TRANSLATION_*`, `OPENAI_API_KEY` (необязателен: без него
+тестах, в production только `https://api.click.uz`), `UPLOAD_MAX_BYTES`, `PLATFORM_ADMIN_USER_IDS`, `TRANSLATION_*` (в т. ч. суточные потолки `TRANSLATION_DAILY_LIMIT_*`, `TranslationBudgetService`), `OPENAI_API_KEY` (необязателен: без него
 `/translation` → `503 platform_misconfigured`, `feature: translation`), `NEXT_PUBLIC_URL` + `REVALIDATE_SECRET` (QR),
 `CLIENT_REVALIDATE_URL` + `CLIENT_REVALIDATE_SECRET` (сайт доставки), `DELIVERY_URL_TEMPLATE` (адрес Mini App для кнопки бота),
 `PLATFORM_DOMAIN` (`xmenu.uz`; в dev `localhost`), `DOMAIN_VERIFY_SKIP` (только dev), `DOMAIN_VERIFY_DNS_SERVERS` (DNS проверки доменов, фейк в e2e), `STAFF_REFRESH_TTL_DAYS`,
@@ -240,7 +240,10 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   заказа), уже `refunded` вручную не затирает (только `refund_provider_confirmed_at`); выключенный Payme принимает
   `CancelTransaction` и `CheckTransaction`. О переходе в `refunded` любым путём гостю Mini App пишет `notifyRefunded`. `refund_manual` слышат чат филиала и web push
   (`RefundAlertService`, эффект `refund_manual`), повтор раз в сутки отложенным заданием `reminder` той же очереди,
-  копия в ops-чат при `retries_exhausted`. Закрывает его `OrderRefundService` (`POST /order/:id/refund/manual`,
+  копия в ops-чат при `retries_exhausted` и `provider_unknown` (в том числе заказ без оплаты `paid`: он не становится
+  `refunded`). Click Complete и Payme `PerformTransaction` перечитывают платёж под блокировкой (`lockPayment` в
+  `payment/stores/order-lock.ts`): оплата из `paid` не отменяется, повтор отвечает успехом (гонку проверяет
+  `payment-race.db.spec.ts`). Закрывает его `OrderRefundService` (`POST /order/:id/refund/manual`,
   step-up). Документация Click даёт только HTTP-коды (`../docs/PAYMENTS.md`, 4.2 п. 9): 404 и 410 → `provider_rejected` сразу, остальное временное; `error_code` отказов и `payment_status` отмены (`CLICK_REVERSED_STATUSES`, `-99`) не подтверждены.
 - `settled_with` (чем гость заплатил при получении): `settledWith()` в `order-transition.service.ts` при `completed`
   заказа с `cash`/`card`: оператор обязан передать (`400 settled_with_required`, кнопки чата `o:hc:`/`o:hk:`), курьер
@@ -274,7 +277,7 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
 - Web push сотрудникам (модуль `push`, `docs/API.md`, «Web push сотрудникам»): эффект `placed` (новый заказ) и
   `staff_push` (проблема у двери; «Не могу доставить» только от курьера) → `StaffPushService.notify` → очередь
   `staff-push` (`BullStaffPushQueue`, библиотека `web-push`). В payload только номер, тип, число позиций, сумма и id
-  заказа, никаких ПДн гостя (уведомления идут через Google, Mozilla, Apple). Дедупликация по событию и `version` заказа
+  заказа, никаких ПДн гостя (уведомления идут через Google, Mozilla, Apple). `endpoint` подписки только хосты push-сервисов (`push/push-endpoint.ts`), отправка через `publicOnlyLookup`, лимит 10 на сотрудника и 50 на заведение, доставка по подпискам параллельно с общим сроком 15 с на задание. Дедупликация по событию и `version` заказа
   (SET NX). Подписки удаляют 404/410 push-сервиса, сброс пароля и отключение сотрудника
   (`PushSubscriptionService.removeAllForUser`), выход: дашборд (`DELETE /push/subscriptions`) и задача сроков хранения
   (мёртвые: 10 неудач или 30 дней без успеха при ошибках; 403 считается ошибкой, не удалением). Филиал устройства:
@@ -322,7 +325,7 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   `X-Dashboard-Min-Version` на всех ответах (middleware в `configureErrorHandling`, CORS его отдаёт) и `ready` потока staff
   (`dashboardMinVersion`); дашборд старее обновляется сам.
 - Сервисы получают `LiveEventBus` через `@Optional()`: спеки со старыми конструкторами не меняются; без шины события не шлются.
-- Лимиты потоков на процесс (`LIVE_LIMITS`): 5 на сотрудника, 3 на гостя, 50 потоков сотрудников на IP; гостевые потоки считают IP отдельно (`LIVE_GUEST_IP_LIMIT`, 1000, `guestStreamIpLimit`); публичные потоки отдельно (`publicStreamLimits`: `LIVE_PUBLIC_IP_LIMIT` 1000 на IP из-за CGNAT и `LIVE_PUBLIC_MAX_STREAMS` 5000 на процесс). Раз в 5 минут строка `live streams …` в лог.
+- Лимиты потоков на процесс (`LIVE_LIMITS`): 5 на сотрудника, 3 на гостя, 50 потоков сотрудников на IP; гостевые потоки считают IP отдельно (`LIVE_GUEST_IP_LIMIT`, 1000, `guestStreamIpLimit`); публичные потоки отдельно (`publicStreamLimits`: `LIVE_PUBLIC_IP_LIMIT` 1000 на IP из-за CGNAT и `LIVE_PUBLIC_MAX_STREAMS` 5000 на процесс). Публичный поток с переполненным буфером (`write() === false`) закрывается. Раз в 5 минут строка `live streams …` в лог.
 
 ## Интеграция с кассой (iiko)
 Контракт: `docs/API.md`, «Интеграция с кассой (iiko)» и «Передача заказа в iiko»; спецификация `../docs/IIKO.md`.
@@ -351,7 +354,7 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   обычный импорт строки без связи не трогает. Пока интеграция работает, создание блюд, категорий и групп допов
   отвечает `409 pos_menu_locked` (`assertPosMenuOpen` в `product/services/pos-managed.ts`). Размеры → обязательная
   группа «Размер» (`size_group`/`size`). Фото `PosImageStore` (файл по sha256 в `uploads/image/products/pos`;
-  `FileService.removeFile` не удаляет файл с диска, пока на путь ссылается другая строка). Адрес фото из меню
+  `FileService.removeFile` и замена фото при импорте не удаляют файл с диска, пока на путь ссылается другая строка; замененное фото iiko стирается с диска после коммита импорта). Адрес фото из меню
   заведения не доверяется (SSRF): редиректы вручную с проверкой каждого шага, `IIKO_IMAGE_HOSTS`, только публичные IP
   (`isPublicAddress` в `infra/http/internal-request.ts`; имя проверяет `publicOnlyLookup` из `infra/http/public-lookup.ts`
   в агенте, соединение идёт на проверенный адрес), прокси из окружения выключен. Новый исходящий запрос по адресу
@@ -418,8 +421,9 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
 
 ## Курьеры
 Контракт: `docs/API.md`, «Курьеры»; спецификация `../docs/DELIVERY.md`. Модуль `courier`.
-- Модели (`courier/models/courier.prisma`): `courier` (`@@unique([organization_id, phone])`,
-  `@@unique([organization_id, telegram_user_id])`), `courier_invitation` (sha256 токена, 24 ч, одноразовое),
+- Модели (`courier/models/courier.prisma`): `courier` (телефон и `telegram_user_id` уникальны только среди
+  активных курьеров заведения: частичные уникальные индексы в миграции, в схеме простые `@@index`; отключённого можно
+  добавить заново), `courier_invitation` (sha256 токена, 24 ч, одноразовое),
   `courier_shift` (частичный уникальный индекс «одна открытая смена на курьера» в миграции), `courier_card` (сообщение
   карточки на пару заказ–курьер); в `customer_order`: `courier_id`, `courier_assigned_at`, `courier_shift_id`,
   `door_problem`, `door_problem_reason`.
@@ -427,9 +431,11 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   заведения (`TelegramUpdateProcessor`) сначала идут в него (`CourierBotService`), остальное в проверку номера гостя.
   `setWebhook` бота заведения просит `message` и `callback_query`.
 - `CourierAssignmentService`: назначение только курьеру на смене, до «Забрал» (`order_courier_locked` после), optimistic
-  locking по `version`. Отключение курьера (`CourierService.disable`) снимает незавершённые заказы (в пути → `ready`
+  locking по `version`; назначение и окончание смены берут одну блокировку строки открытой смены (`lockOpenShift`,
+  `SELECT … FOR UPDATE`; порядок блокировок: смена, потом заказ), тест на PostgreSQL `courier-shift-lock.db.spec.ts`. Отключение курьера (`CourierService.disable`) снимает незавершённые заказы (в пути → `ready`
   от `system`) и заканчивает смену.
-- Карточка: чистая `courier/domain/courier-card.ts` (тексты и кнопки, данные кнопок `cr:<действие>:<uuid>`), отправка и
+- Карточка: чистая `courier/domain/courier-card.ts` (тексты и кнопки, данные кнопок `cr:<действие>:<r|w|p>:<uuid>`: несут ожидаемый статус заказа, `expectedFrom` в переходе, старая
+  карточка → «Заказ уже изменился» и перерисовка), отправка и
   правка `CourierCardService` (не правится → новая карточка). Тексты бота: `courier/domain/courier-texts.ts` (в
   `BOT_TEXT_FILES`).
 - Внешняя служба: адаптер `ExternalServiceProvider` (`handed_to_external` от `restaurant`, только без своего курьера:
@@ -557,14 +563,16 @@ App (`instant`) нового номера кладёт Telegram-id в `registrat
   `product/services/menu-ownership.ts`; чужой id в пути или в теле → 404. Новые эндпоинты админки делай так же.
 
 - Критичные действия владельца только со step-up: `@StepUp(action)` (`auth/step-up/step-up.decorator.ts`) на платёжных
-  ключах, боте заведения, ключе и отключении iiko, удалении заведения и аккаунта, отметке «деньги возвращены вручную». `POST /auth/step-up { password }` →
-  токен на 5 минут (HS256, `STAFF_STEP_UP_SECRET`, `aud` `xmenu:step-up`, привязан к `sub` и `sid` входа; 5 неверных
-  паролей за 15 минут на пользователя, блокировку входа не трогает), заголовок `X-Step-Up-Token`. `StepUpGuard`
-  (глобальный, после `StaffAccessGuard`, в `main.ts` и `createHttpApp`) без токена → `403 step_up_required`.
+  ключах, боте заведения, ключе и отключении iiko, удалении заведения и аккаунта, отметке «деньги возвращены вручную»,
+  приглашении и отзыве оператора, добавлении и проверке своего домена, смене slug (`PUT /organization/:id/slug`).
+  `POST /auth/step-up { password, action }` → токен на 5 минут (HS256, `STAFF_STEP_UP_SECRET`, `aud` `xmenu:step-up`,
+  привязан к `sub` и `sid` входа и к действию `act`; 5 неверных паролей за 15 минут на пользователя, блокировку входа
+  не трогает), заголовок `X-Step-Up-Token`. `StepUpGuard` (глобальный, после `StaffAccessGuard`, в `main.ts` и
+  `createHttpApp`) без токена этого действия → `403 step_up_required` с `details.action`.
   `StepUpAuditInterceptor` после успеха пишет `staff_<action>` в `staff_auth_event` (без значений) (`OwnerSecurityNotifier`; SMS владельцу нет:
   DevSMS шлёт только коды). Новое критичное
   действие: `@StepUp` и строка в `STEP_UP_EXPECTED` в `staff-access.matrix.spec.ts`; в HTTP-спеках токен даёт
-  `stepUpToken()` из `http-app.fake.ts`.
+  `stepUpToken(userId, action)` из `http-app.fake.ts`.
 - Чат филиала для заказов только привязкой (`BranchChatBindingService` в `order`): `POST /branch/:id/telegram-chat/code`
   (код 8 символов, 10 минут, в Redis sha256, один на филиал), `/bind КОД` в группе платформенному боту
   (`TelegramOrdersController` читает `message`, лимит 5 за 10 минут на чат), `DELETE /branch/:id/telegram-chat`.
@@ -585,11 +593,16 @@ App (`instant`) нового номера кладёт Telegram-id в `registrat
 - Курьеров добавляет, правит, приглашает и отключает только владелец (`couriers.manage`); оператор видит список
   (`couriers`), назначает (`orders`) и ведёт смены (`shifts`). Пороги напоминаний оператор получает в `GET /order`
   (`reminders`), `/order-settings` ему закрыт.
-- Приглашение оператора: владелец `POST /organization/:id/staff` (72 ч, ничего не отправляет), оператор
+- Приглашение оператора: владелец `POST /organization/:id/staff` (24 ч, ничего не отправляет; всегда `202` без тела,
+  занятый номер молча не получает приглашения, до 10 открытых на заведение, `429 too_many_invitations`), оператор
   `POST /auth/invitation/code` (одинаковый ответ для любого номера, цель кода `invite`) и `/accept` (`StaffInvitationService`:
   user и активация membership в одной транзакции, условный `updateMany`). Приглашения одного номера сериализует
   `pg_advisory_xact_lock`. Отключение (`StaffService.disable`): membership `disabled`, `user.isActive = false`,
   `revokeAllForUser`; владельца отключить нельзя.
+- Жизнь аккаунта владельца: `DELETE /user/:id` владельцу заведения → `409 owner_has_organization`; `DELETE
+  /organization/:id` в своей транзакции удаляет пользователей заведения без другого membership, их `sid` после коммита
+  уходят в денилист (`StaffSidDenylist`, `auth/session`: отдельный модуль, его импортирует `OrganizationModule`, а
+  `AuthModule` импортирует `OrganizationModule`), номер свободен для новой регистрации.
 
 ## Что нужно построить
 - Адаптеры внешних служб (Noor, Yandex, Millennium) по мере доступа к API.
@@ -765,21 +778,32 @@ Asia/Tashkent. `SMS_PROVIDER` отдаёт `BudgetedSmsProvider` поверх в
 
 ## Персональные данные
 Контракт: `docs/API.md`, «Удаление аккаунта гостя и сроки хранения»; факты для юриста: `../docs/PRIVACY-FACTS.md`.
-- Столбцы с ПДн гостя в заказе (`phone`, `comment`, `address_snapshot`, `guest_telegram_id`, `guest_telegram_bot_id`) и
-  в госте (`phone`, `name`, `telegram_id`, `language`) обнуляет один сервис `CustomerAnonymizerService`
-  (`customer/services/`): его зовут `DELETE /customers/me`, задача сроков и скрипт `npm run privacy:delete-guest`
-  (по умолчанию пробный запуск, `--apply` пишет). Состав, суммы, статусы и даты заказа остаются.
+- ПДн гостя знает один файл `customer/services/customer-anonymizer.service.ts`: столбцы заказа (`ORDER_PII_CLEARED`/
+  `ORDER_HAS_PII`: `phone`, `comment`, `address_snapshot`, `guest_telegram_*`, `door_problem_reason`, `refund_note`),
+  условные в `clearOrderPii` (`cancel_reason` кроме кодов `SYSTEM_CANCEL_REASONS` из `order-state-machine.ts`, причина
+  `restaurant` в `order_status_event.note`, текст после `refund_manual_done:`, `pos_order.street_id`/`house`) и гостя
+  (`GUEST_PII_CLEARED`, `anonymizeGuests`: адреса и сессии удаляются). Их зовут `DELETE /customers/me`
+  (`GuestDeletionService`), задача сроков и скрипт `npm run privacy:delete-guest` (по умолчанию пробный запуск,
+  `--apply` пишет). Состав, суммы, статусы, даты и коды заказа остаются. Новый код причины отмены или заметки
+  журнала, который пишет платформа, добавь в `SYSTEM_CANCEL_REASONS`, иначе обезличивание его сотрёт.
+- После удаления гостя (коммит) его живые `sid` идут в денилист `sid:revoked:<sid>` (`customer-sid-denylist.ts`, общий
+  с `CustomerSessionService`), токен сразу 401; id обезличенных заказов (удаление и задача сроков) уходят в очередь
+  `guest-message-erasure` (`GuestMessageErasureQueue` ставит по имени очереди, обработчик в `privacy`): карточка чата
+  филиала и карточки курьеров правятся на «Данные гостя удалены» (best effort, повтор только при 429, 5xx, обрыве).
+  Новое сообщение бота с ПДн гостя хранит свой `message_id` и правится там же.
 - Ежедневная задача `privacy-retention` (`modules/privacy`, 03:00 `Asia/Tashkent`, `upsertJobScheduler` с `pattern` и
-  `tz`): завершённые заказы старше `ORDER_PII_RETENTION_DAYS`, `staff_auth_event` и `customer_auth_event` старше 90 дней,
+  `tz`): заказы в любом статусе старше `ORDER_PII_RETENTION_DAYS`, гости без входа и заказов дольше того же срока
+  (`inactiveGuest`), `staff_auth_event` и `customer_auth_event` старше 90 дней,
   истёкшие `staff_session` и `customer_session` (7 дней), `sms_message` старше 90 дней, `application` старше `APPLICATION_RETENTION_DAYS`, мёртвые `staff_push_subscription`; пакетами, идемпотентно.
-- Правило: новое поле с ПДн = обезличивание в `CustomerAnonymizerService` (список `ORDER_PII_CLEARED`/`ORDER_HAS_PII`
-  или сервис гостя) **и** срок хранения в `privacy`, в том же PR. Читатели таких полей допускают `null`.
+- Правило: новое поле с ПДн = обезличивание в `CustomerAnonymizerService` (список `ORDER_PII_CLEARED`/`ORDER_HAS_PII`,
+  `clearOrderPii` или `GUEST_PII_CLEARED`) **и** срок хранения в `privacy`, в том же PR. Читатели таких полей допускают `null`.
 - Отметку о согласии с политикой бэкенд не хранит (ждёт решения юриста).
 - `DELETE /organization/:id` удаляет заведение каскадом, вместе с заказами (проверено на PostgreSQL:
   `organization-delete.db.spec.ts`). При незавершённых заказах (`ACTIVE_STATUSES`) `409 has_active_orders`; проверка в
   транзакции с `FOR UPDATE` строки заведения; ночной импорт iiko (`pos-menu-<id>`) снимается после коммита.
 
 ## Лимиты публичных POST
+Ключ любого лимита по IP строит `rateLimitKeyIp` (`infra/http/request-helpers.ts`): IPv4 как есть, IPv6 по /64 (один абонент владеет всей /64); в журналы и сессии идёт полный адрес `ctx.ip`. Новый лимит по IP берёт `rateLimitKeyIp(ip)`, не сырой адрес.
 `PublicRateLimitGuard` (`infra/http/public-rate-limit.ts`, глобальный `APP_GUARD`): POST к `@Public()` маршрутам по IP через
 `RateLimitService`; `@PublicRateLimit` добавляет строже (`/application`), `@SkipPublicRateLimit` снимает (вебхуки Click,
 Payme, Telegram). Новый публичный POST с `@Public()` попадает под общий лимит сам; вебхук провайдера пометь Skip.
@@ -792,7 +816,8 @@ CORS `origin: true` оставлен осознанно, обоснование 
 - Новые эндпоинты с DTO и Swagger; изменение контракта обновляет `docs/*_API.md` в том же коммите.
 - DTO и тело запроса не раскладываются в `prisma.*.create/update/upsert` (`...dto`, `data: dto`, приведение к
   `Prisma.*Input`): `data` собирается явным списком полей (аудит B-01: вложенный ввод связи писал в чужое заведение).
-  У каждого свойства DTO есть проверка типа, одного `@IsOptional()` мало (`infra/validators/dto-fields.spec.ts`);
+  У каждого свойства DTO есть проверка типа, одного `@IsOptional()` мало; массив или объект DTO-класса проверяется
+  поэлементно (`@ValidateNested` + `@Type`, тип элемента тест читает из исходника; `infra/validators/dto-fields.spec.ts`);
   файл приходит только через `@UploadedFile(s)`, в DTO его поля нет, Swagger описывает его `@ApiBody`.
 - Путь файла на диске задаёт только multer (или `PosImageStore`); `FileService.deleteFileWithFs` удаляет только
   обычный файл внутри `uploads/` (без выхода `..` и symlink наружу).

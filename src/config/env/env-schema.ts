@@ -172,6 +172,9 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   str('IIKO_API_BASE_URL'),
   // Hosts iiko menu pictures may come from (empty: any public host): pos-image.store.ts
   str('IIKO_IMAGE_HOSTS'),
+  // What one menu import may copy of pictures (defaults 300 and 300 MB): iikoImageBudget in pos-image.store.ts
+  int('IIKO_IMAGE_MAX_COUNT'),
+  int('IIKO_IMAGE_MAX_TOTAL_MB'),
   // Revalidation
   url('NEXT_PUBLIC_URL'),
   secret('REVALIDATE_SECRET'),
@@ -205,6 +208,8 @@ export const ENV_SCHEMA: readonly EnvVarSpec[] = [
   int('TRANSLATION_IP_RATE_LIMIT'),
   int('TRANSLATION_IP_RATE_WINDOW_SECONDS'),
   int('TRANSLATION_MAX_TEXT'),
+  int('TRANSLATION_DAILY_LIMIT_TENANT'),
+  int('TRANSLATION_DAILY_LIMIT_PLATFORM'),
 ];
 
 /** Problem with one set value, or null. Never includes the value: it may be a secret. */
@@ -405,6 +410,19 @@ export interface EnvReport extends EnvIssues {
 }
 
 /**
+ * iiko pictures come from a URL inside the venue's own menu data: with no host list production would fetch from
+ * any public host. Not fatal (the real iiko picture host is not known yet), so a warning.
+ */
+export function iikoImageHostsEnvIssues(env: Env): EnvIssues {
+  const warnings: string[] = [];
+  if (isProduction(env) && !isSet(env, 'IIKO_IMAGE_HOSTS'))
+    warnings.push(
+      'IIKO_IMAGE_HOSTS is not set: iiko menu pictures may be fetched from any public host',
+    );
+  return { errors: [], warnings };
+}
+
+/**
  * The whole startup check. In production any error stops the API. Outside production the rules that
  * only production enforces arrive as warnings, so only unusable values and missing required secrets
  * stop it; every disabled feature is listed with its reason.
@@ -418,6 +436,7 @@ export function validateEnv(env: Env = process.env): EnvReport {
     smsEnvIssues(env),
     telegramApiEnvIssues(env),
     iikoApiEnvIssues(env),
+    iikoImageHostsEnvIssues(env),
     clickApiEnvIssues(env),
     domainEnvIssues(env),
     revalidateEnvIssues(env),

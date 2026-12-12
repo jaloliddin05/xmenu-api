@@ -31,7 +31,11 @@ describe('TranslationController', () => {
     configureErrorHandling(app);
     // Stand-in for the global access-token guard: x-user header = authenticated owner.
     app.use((req, _res, next) => {
-      if (req.headers['x-user']) req.user = { id: req.headers['x-user'] };
+      if (req.headers['x-user'])
+        req.user = {
+          id: req.headers['x-user'],
+          organization: { id: 'org-1' },
+        };
       next();
     });
     await app.init();

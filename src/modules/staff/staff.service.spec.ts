@@ -1,7 +1,11 @@
 import { Logger } from '@nestjs/common';
 import { makeStaffAuthDeps } from 'src/modules/auth/services/staff-auth.fake';
 import { INVITATION_TTL_MS } from './domain/staff-member';
-import { INVITE_ORG_HOURLY_LIMIT, StaffService } from './staff.service';
+import {
+  INVITE_ORG_HOURLY_LIMIT,
+  INVITE_ORG_OPEN_LIMIT,
+  StaffService,
+} from './staff.service';
 
 const CTX = { ip: '10.0.0.1', userAgent: 'jest' };
 const OWNER_PHONE = '+998901234567';
@@ -42,9 +46,12 @@ describe('StaffService', () => {
 
   const invite = (phone = OP_PHONE, org = orgId) =>
     service.invite(org, ownerId, { phone, first_name: 'Dilshod' }, CTX);
+  /** The invitation row of a phone in a venue (the answer itself carries nothing). */
+  const memberOf = (phone = OP_PHONE, org = orgId) =>
+    deps.db.members.find((m) => m.phone === phone && m.organization_id === org);
 
   describe('invite', () => {
-    it('creates an open invitation for 72 hours and writes the audit event', async () => {
+    it('creates an open invitation for 24 hours and writes the audit event', async () => {
       // Frozen clock: the expiry is exactly the TTL after the invitation, however slow the machine is
       const before = Date.UTC(2026, 10, 24, 12, 0, 0);
       jest.useFakeTimers({
@@ -62,76 +69,88 @@ describe('StaffService', () => {
           'performance',
         ],
       });
-      let member: Awaited<ReturnType<typeof invite>>;
       try {
-        member = await invite();
+        await expect(invite()).resolves.toBeUndefined();
       } finally {
         jest.useRealTimers();
       }
 
-      expect(member).toMatchObject({
+      expect(INVITATION_TTL_MS).toBe(24 * HOUR);
+      expect(memberOf()).toMatchObject({
         role: 'operator',
         status: 'invited',
-        phone: OP_PHONE,
-        firstName: 'Dilshod',
-        lastName: null,
-        activatedAt: null,
+        first_name: 'Dilshod',
+        last_name: null,
+        user_id: null,
       });
-      const expires = member.inviteExpiresAt!.getTime() - before;
-      expect(expires).toBe(INVITATION_TTL_MS);
+      expect(memberOf()!.invite_expires_at!.getTime() - before).toBe(
+        INVITATION_TTL_MS,
+      );
       expect(deps.db.events.map((e) => e.type)).toContain('staff_invited');
       expect(JSON.stringify(deps.db.events)).not.toContain(OP_PHONE);
     });
 
     it('inviting the same phone again restarts the invitation instead of adding a row', async () => {
-      const first = await invite();
-      deps.db.members.find((m) => m.id === first.id)!.invite_expires_at =
-        new Date(Date.now() - HOUR);
+      await invite();
+      const first = memberOf()!;
+      first.invite_expires_at = new Date(Date.now() - HOUR);
       expect((await service.list(orgId))[1].status).toBe('expired');
 
-      const again = await invite();
-      expect(again.id).toBe(first.id);
-      expect(again.status).toBe('invited');
+      await invite();
+      expect(memberOf()).toMatchObject({ id: first.id, status: 'invited' });
       expect(deps.db.members.filter((m) => m.phone === OP_PHONE)).toHaveLength(
         1,
       );
     });
 
     it('reopens a cancelled invitation', async () => {
-      const first = await invite();
+      await invite();
+      const first = memberOf()!;
       await service.disable(orgId, first.id, CTX);
-      const again = await invite();
-      expect(again).toMatchObject({
+      await invite();
+      expect(memberOf()).toMatchObject({
         id: first.id,
         status: 'invited',
-        disabledAt: null,
+        disabled_at: null,
       });
     });
 
     it.each([
       ['the owner of this venue', OWNER_PHONE],
       ['a user of another venue', '+998905555555'],
-    ])('a phone with an account is taken: %s', async (_name, phone) => {
-      if (phone !== OWNER_PHONE)
-        await deps.db.user.create({ data: { phone, isActive: true } });
-      await expect(invite(phone)).rejects.toMatchObject({
-        code: 'phone_taken',
-      });
-    });
+    ])(
+      'a phone with an account answers like a free one, and nothing is created: %s',
+      async (_name, phone) => {
+        if (phone !== OWNER_PHONE)
+          await deps.db.user.create({ data: { phone, isActive: true } });
+        const members = deps.db.members.length;
 
-    it('a phone with an open invitation of another venue is taken; an expired one is not', async () => {
+        await expect(invite(phone)).resolves.toBeUndefined();
+
+        expect(deps.db.members).toHaveLength(members);
+        expect(deps.db.events.map((e) => e.type)).toEqual([
+          'staff_invite_refused',
+        ]);
+        expect(JSON.stringify(deps.db.events)).not.toContain(phone);
+      },
+    );
+
+    it('a phone with an open invitation of another venue gets none here; once that one expires, it does', async () => {
       const other = await deps.db.user.create({
         data: { phone: '+998903333333', isActive: true },
       });
       const otherOrg = (
         await deps.organizations.create({ name: 'Other', type: 'cafe' }, other)
       ).id;
-      const elsewhere = await invite(OP_PHONE, otherOrg);
-      await expect(invite()).rejects.toMatchObject({ code: 'phone_taken' });
+      await invite(OP_PHONE, otherOrg);
+      await expect(invite()).resolves.toBeUndefined();
+      expect(memberOf()).toBeUndefined();
 
-      deps.db.members.find((m) => m.id === elsewhere.id)!.invite_expires_at =
-        new Date(Date.now() - HOUR);
-      await expect(invite()).resolves.toMatchObject({ status: 'invited' });
+      memberOf(OP_PHONE, otherOrg)!.invite_expires_at = new Date(
+        Date.now() - HOUR,
+      );
+      await invite();
+      expect(memberOf()).toMatchObject({ status: 'invited' });
     });
 
     it('rejects an invalid phone', async () => {
@@ -140,9 +159,34 @@ describe('StaffService', () => {
       });
     });
 
+    it(`holds at most ${INVITE_ORG_OPEN_LIMIT} open invitations; inviting one of them again still works`, async () => {
+      const phone = (i: number) => `+9989011100${String(i).padStart(2, '0')}`;
+      for (let i = 0; i < INVITE_ORG_OPEN_LIMIT; i++) await invite(phone(i));
+
+      await expect(invite('+998901119999')).rejects.toMatchObject({
+        code: 'too_many_invitations',
+      });
+      // The limit answers the same for a taken phone: it says nothing about the phone
+      await expect(invite(OWNER_PHONE)).rejects.toMatchObject({
+        code: 'too_many_invitations',
+      });
+      await expect(invite(phone(3))).resolves.toBeUndefined();
+
+      // An expired or cancelled invitation frees a place
+      memberOf(phone(0))!.invite_expires_at = new Date(Date.now() - HOUR);
+      await service.disable(orgId, memberOf(phone(1))!.id, CTX);
+      await invite('+998901119998');
+      await invite('+998901119999');
+      expect(memberOf('+998901119999')).toMatchObject({ status: 'invited' });
+    });
+
     it(`limits a venue to ${INVITE_ORG_HOURLY_LIMIT} invitations an hour`, async () => {
-      for (let i = 0; i < INVITE_ORG_HOURLY_LIMIT; i++)
+      for (let i = 0; i < INVITE_ORG_HOURLY_LIMIT; i++) {
         await invite(`+9989011100${String(i).padStart(2, '0')}`);
+        // Keep under the open limit: this test is about the hourly one
+        memberOf(`+9989011100${String(i).padStart(2, '0')}`)!.status =
+          'disabled';
+      }
       await expect(invite('+998901119999')).rejects.toMatchObject({
         code: 'rate_limited',
       });
@@ -176,7 +220,8 @@ describe('StaffService', () => {
 
   describe('disable', () => {
     async function activeOperator() {
-      const member = await invite();
+      await invite();
+      const member = memberOf()!;
       const user = await deps.db.user.create({
         data: { phone: OP_PHONE, isActive: true },
       });
@@ -201,7 +246,8 @@ describe('StaffService', () => {
     });
 
     it('cancels an invitation without touching sessions', async () => {
-      const member = await invite();
+      await invite();
+      const member = memberOf()!;
       await service.disable(orgId, member.id, CTX);
       expect((await service.list(orgId))[1].status).toBe('disabled');
       expect(sessions.revokeAllForUser).not.toHaveBeenCalled();

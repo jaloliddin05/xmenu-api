@@ -31,6 +31,7 @@ import {
 } from 'src/infra/helper/upload/multer-upload';
 import MoveProductDto from '../dto/move-product.dto';
 import { UpdateProductDto } from '../dto/update-product.dto';
+import { SetActiveDto } from '../dto/set-active.dto';
 import {
   requireStaffOrganizationId,
   type StaffRequest,
@@ -124,23 +125,11 @@ export class ProductController {
   @StaffAccess('venue')
   @Patch(':id/activate')
   @ApiOperation({ summary: 'Method: activate/deactivate product' })
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        isActive: {
-          type: 'boolean',
-          example: true,
-          description: 'Set true to activate, false to deactivate product',
-        },
-      },
-      required: ['is_active'],
-    },
-  })
+  @ApiBody({ type: SetActiveDto })
   @HttpCode(HttpStatus.OK)
   async activateProduct(
     @Param('id') id: string,
-    @Body('is_active') is_active: boolean,
+    @Body() { is_active }: SetActiveDto,
     @Req() req: StaffRequest,
   ) {
     return await this.productService.updateIsActive(

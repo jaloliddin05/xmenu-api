@@ -160,6 +160,9 @@ export function makeCourierDb() {
     (rows, row) =>
       rows.some(
         (r) =>
+          // partial unique indexes: only the active couriers of the venue
+          r.is_active &&
+          row.is_active &&
           r.organization_id === row.organization_id &&
           (r.phone === row.phone ||
             (row.telegram_user_id &&
@@ -228,6 +231,13 @@ export function makeCourierDb() {
     pos_branch_link,
     pos_order,
     pos_integration,
+    // lockOpenShift: the open shift of the courier (the fake has no row locks)
+    $queryRaw: async (_sql: TemplateStringsArray, courierId: string) =>
+      (
+        await courier_shift.findMany({
+          where: { courier_id: courierId, status: 'open' },
+        })
+      ).map((r: Row) => ({ id: r.id })),
     $transaction: async (arg: any) =>
       typeof arg === 'function' ? arg(db) : Promise.all(arg),
   };

@@ -9,12 +9,13 @@ import {
 } from '../services/rate-limit.service';
 import { StaffAuthEventService } from '../services/staff-auth-event.service';
 import { StepUpTokenService } from './step-up-token.service';
+import type { StepUpAction } from './step-up.decorator';
 
 const WRONG_WINDOW_SECONDS = 900;
 const WRONG_USER_LIMIT = 5;
 
 /**
- * POST /auth/step-up: the password once more for a token that opens the critical actions for 5 minutes. Only wrong
+ * POST /auth/step-up: the password once more for a token that opens one critical action for 5 minutes. Only wrong
  * passwords count towards the limit (5 per 15 minutes per user); the login lockout of the phone is not touched.
  */
 @Injectable()
@@ -30,6 +31,7 @@ export class StaffStepUpService {
     userId: string,
     sid: string,
     password: string,
+    action: StepUpAction,
     ctx: RequestCtx,
   ): Promise<{ stepUpToken: string; expiresIn: number }> {
     const rule: RateRule = {
@@ -54,8 +56,11 @@ export class StaffStepUpService {
     }
     await this.rateLimit.rollback([rule]);
 
-    const { token, expiresIn } = this.tokens.issue(userId, sid);
-    await this.events.log('staff_step_up', ctx, { userId });
+    const { token, expiresIn } = this.tokens.issue(userId, sid, action);
+    await this.events.log('staff_step_up', ctx, {
+      userId,
+      meta: { action },
+    });
     return { stepUpToken: token, expiresIn };
   }
 }

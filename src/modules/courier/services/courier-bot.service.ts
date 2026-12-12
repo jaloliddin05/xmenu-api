@@ -17,7 +17,7 @@ import {
   telegramErrorText,
 } from 'src/modules/telegram/telegram-client';
 import type { TenantBot } from 'src/modules/telegram/telegram-bot.service';
-import { CourierAction, parseCourierAction } from '../domain/courier-card';
+import { CourierPress, parseCourierAction } from '../domain/courier-card';
 import {
   hashInviteToken,
   inviteTokenFromStart,
@@ -50,9 +50,14 @@ export interface CourierBotUpdate {
   };
 }
 
+type MoveStep = Pick<
+  TransitionInput,
+  'to' | 'doorProblem' | 'note' | 'cashCollected'
+>;
+
 type Answer = keyof Pick<
   CourierTexts,
-  'done' | 'alreadyDone' | 'notYours' | 'notAvailable'
+  'done' | 'alreadyDone' | 'notYours' | 'notAvailable' | 'orderChanged'
 >;
 
 /** Reply keyboard of a courier: shift buttons and "My orders". */
@@ -194,6 +199,7 @@ export class CourierBotService {
       where: {
         organization_id: bot.organizationId,
         telegram_user_id: telegramUserId,
+        is_active: true,
         NOT: { id: c.id },
       },
     });
@@ -312,6 +318,9 @@ export class CourierBotService {
     let answer: Answer | { text: string };
     try {
       answer = await this.act(c, action);
+      // A card that is out of date: tell, and redraw it
+      if (answer === 'orderChanged' && 'orderId' in action)
+        await this.cards.refresh(action.orderId, c.id);
     } catch (e) {
       this.logger.error(
         `Courier button ${action.a} failed: ${telegramErrorText(e)}`,
@@ -327,9 +336,12 @@ export class CourierBotService {
 
   private async act(
     c: courier,
-    action: CourierAction,
+    action: CourierPress,
   ): Promise<Answer | { text: string }> {
+    // An old button carries no status: it never moves the order (the card is redrawn by the caller)
+    if (action.from === null) return 'orderChanged';
     if (action.a === 'pick_all') {
+      if (action.from !== 'ready') return 'orderChanged';
       const ready = await this.prisma.customer_order.findMany({
         where: {
           courier_id: c.id,
@@ -342,7 +354,9 @@ export class CourierBotService {
       if (!ready.length) return 'alreadyDone';
       let moved = 0;
       for (const o of ready)
-        if ((await this.move(c, o.id, { to: 'on_the_way' })) === 'done')
+        if (
+          (await this.move(c, o.id, { to: 'on_the_way' }, 'ready')) === 'done'
+        )
           moved++;
       return moved ? 'done' : 'alreadyDone';
     }
@@ -369,39 +383,43 @@ export class CourierBotService {
         return 'notAvailable';
     }
 
+    const from = action.from;
+    const mv = (step: MoveStep) => this.move(c, order.id, step, from);
+
     switch (action.a) {
       case 'pick':
-        return this.move(c, order.id, { to: 'on_the_way' });
+        return mv({ to: 'on_the_way' });
       case 'delivered':
         // Banknotes for an order paid at the door; nothing to mark for an online one
-        return this.move(c, order.id, {
+        return mv({
           to: 'completed',
           note: 'delivered',
           cashCollected: 'cash',
         });
       case 'delivered_card':
-        return this.move(c, order.id, {
+        return mv({
           to: 'completed',
           note: 'delivered_card',
           cashCollected: 'card',
         });
       case 'no_answer':
-        return this.move(c, order.id, {
+        return mv({
           to: 'problem_at_door',
           doorProblem: { kind: 'no_answer' },
         });
       case 'refused':
-        return this.move(c, order.id, {
+        return mv({
           to: 'problem_at_door',
           doorProblem: { kind: 'refused', reason: action.reason },
           note: `refused:${action.reason}`,
         });
       case 'cannot_deliver':
-        return this.move(c, order.id, { to: 'ready', note: 'cannot_deliver' });
+        return mv({ to: 'ready', note: 'cannot_deliver' });
       case 'refuse_menu':
       case 'back': {
         if (order.courier_id !== c.id) return 'notYours';
-        if (order.status !== 'on_the_way') return 'notAvailable';
+        if (order.status !== 'on_the_way' || action.from !== 'on_the_way')
+          return 'notAvailable';
         await this.cards.refresh(order.id, c.id, {
           refuseMenu: action.a === 'refuse_menu',
         });
@@ -417,16 +435,15 @@ export class CourierBotService {
   private async move(
     c: courier,
     orderId: string,
-    step: Pick<
-      TransitionInput,
-      'to' | 'doorProblem' | 'note' | 'cashCollected'
-    >,
+    step: MoveStep,
+    expectedFrom: OrderStatusName,
   ): Promise<Answer> {
     try {
       await this.transitions.transition({
         orderId,
         actor: 'courier',
         actorId: c.id,
+        expectedFrom,
         ...step,
       });
       return 'done';
@@ -437,7 +454,7 @@ export class CourierBotService {
         !(e instanceof CourierNotAssignedError)
       )
         throw e;
-      return this.repeatedOrRefused(c, orderId, step);
+      return this.repeatedOrRefused(c, orderId, step, expectedFrom);
     }
   }
 
@@ -445,6 +462,7 @@ export class CourierBotService {
     c: courier,
     orderId: string,
     step: Pick<TransitionInput, 'to' | 'doorProblem'>,
+    expectedFrom: OrderStatusName,
   ): Promise<Answer> {
     const to: OrderStatusName = step.to;
     const order = await this.prisma.customer_order.findUnique({
@@ -463,6 +481,8 @@ export class CourierBotService {
     if (last && last.to_status === to && order.status === to && sameProblem)
       return 'alreadyDone';
     if (order.courier_id !== c.id) return 'notYours';
+    // The card showed another status than the order has now
+    if (order.status !== expectedFrom) return 'orderChanged';
     return 'notAvailable';
   }
 
@@ -474,6 +494,8 @@ export class CourierBotService {
         organization_id: bot.organizationId,
         telegram_user_id: String(telegramUserId),
       },
+      // The same Telegram account may belong to a disabled courier and to the one added again: the active wins
+      orderBy: { is_active: 'desc' },
     });
   }
 

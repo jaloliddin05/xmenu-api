@@ -14,6 +14,8 @@ export interface TelegramMessageResult {
 export interface TelegramCallOutcome<T> {
   result: T | null;
   migrateToChatId?: string;
+  /** The call may work later: 429 (flood limit), a 5xx or no answer at all */
+  retryable?: true;
 }
 
 /**
@@ -66,6 +68,7 @@ export class TelegramApiService {
     } catch (e) {
       const err = e as {
         response?: {
+          status?: number;
           data?: {
             description?: string;
             parameters?: { migrate_to_chat_id?: number };
@@ -78,8 +81,11 @@ export class TelegramApiService {
         `${method} failed: ${err?.response?.data?.description ?? err?.code ?? 'unknown error'}`,
       );
       const migrated = err?.response?.data?.parameters?.migrate_to_chat_id;
-      return typeof migrated === 'number'
-        ? { result: null, migrateToChatId: String(migrated) }
+      if (typeof migrated === 'number')
+        return { result: null, migrateToChatId: String(migrated) };
+      const status = err?.response?.status;
+      return status === undefined || status === 429 || status >= 500
+        ? { result: null, retryable: true }
         : { result: null };
     }
   }

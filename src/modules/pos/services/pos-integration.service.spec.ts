@@ -77,6 +77,7 @@ describe('PosIntegrationService', () => {
           async ({ create }: any) => (row = { ...row, ...create }),
         ),
         update: jest.fn(async ({ data }: any) => Object.assign(row, data)),
+        findFirst: jest.fn(async () => null),
         delete: jest.fn(async () => row),
       },
       organization_order_settings: {
@@ -212,6 +213,61 @@ describe('PosIntegrationService', () => {
       // The only organization of the key is chosen again
       expect(row.external_org_id).toBe('o1');
       expect(res).toMatchObject({ connected: true, status: 'draft' });
+    });
+  });
+
+  describe('organization', () => {
+    beforeEach(() => {
+      row.api_key_encrypted = new PosKeyring().encrypt('k');
+    });
+
+    const fieldCodes = async (p: Promise<unknown>) => {
+      const err = await p.then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(AppException);
+      const body = (err as AppException).getResponse() as any;
+      expect(body.code).toBe('pos_links_invalid');
+      return body.fields.map((f: any) => `${f.field}:${f.code}`);
+    };
+
+    it('stores a free organization', async () => {
+      await service.setOrganization(ORG, 'o1');
+      expect(row.external_org_id).toBe('o1');
+      expect(prisma.pos_integration.findFirst).toHaveBeenCalledWith({
+        where: {
+          external_org_id: 'o1',
+          status: { not: 'disconnected' },
+          id: { not: 'int-1' },
+        },
+        select: { id: true },
+      });
+    });
+
+    it('refuses an organization another venue has connected, writing nothing', async () => {
+      prisma.pos_integration.findFirst.mockResolvedValueOnce({ id: 'other' });
+      expect(await fieldCodes(service.setOrganization(ORG, 'o1'))).toEqual([
+        'externalOrgId:organization_in_use',
+      ]);
+      expect(prisma.pos_integration.update).not.toHaveBeenCalled();
+    });
+
+    it('a unique violation of a concurrent request gives the same field error', async () => {
+      prisma.pos_integration.update.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('dup', {
+          code: 'P2002',
+          clientVersion: 'x',
+        }),
+      );
+      expect(await fieldCodes(service.setOrganization(ORG, 'o1'))).toEqual([
+        'externalOrgId:organization_in_use',
+      ]);
+    });
+
+    it('any other write failure is not turned into that error', async () => {
+      prisma.pos_integration.update.mockRejectedValueOnce(new Error('boom'));
+      await expect(service.setOrganization(ORG, 'o1')).rejects.toThrow('boom');
     });
   });
 

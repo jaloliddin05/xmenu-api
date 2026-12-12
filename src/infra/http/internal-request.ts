@@ -29,14 +29,26 @@ export function isPrivateAddress(raw: string | undefined): boolean {
 
 // Everything an outgoing request to an address from external data (iiko menu pictures) must never reach, on top
 // of PRIVATE: "this network", carrier-grade NAT, link-local (cloud metadata), multicast, reserved and broadcast,
-// the unspecified IPv6 address, IPv6 link-local and multicast. IPv4-mapped IPv6 is checked as IPv4.
+// special-purpose and documentation ranges, IPv6 forms that embed an IPv4 address (NAT64, 6to4, ::a.b.c.d),
+// the unspecified IPv6 address, IPv6 link-local, site-local and multicast. IPv4-mapped IPv6 is checked as IPv4.
 const NOT_PUBLIC = new BlockList();
 NOT_PUBLIC.addSubnet('0.0.0.0', 8, 'ipv4');
 NOT_PUBLIC.addSubnet('100.64.0.0', 10, 'ipv4');
 NOT_PUBLIC.addSubnet('169.254.0.0', 16, 'ipv4');
 NOT_PUBLIC.addSubnet('224.0.0.0', 4, 'ipv4');
 NOT_PUBLIC.addSubnet('240.0.0.0', 4, 'ipv4');
-NOT_PUBLIC.addAddress('::', 'ipv6');
+NOT_PUBLIC.addSubnet('192.0.0.0', 24, 'ipv4'); // IETF protocol assignments
+NOT_PUBLIC.addSubnet('192.0.2.0', 24, 'ipv4'); // documentation
+NOT_PUBLIC.addSubnet('198.18.0.0', 15, 'ipv4'); // benchmarking
+NOT_PUBLIC.addSubnet('198.51.100.0', 24, 'ipv4'); // documentation
+NOT_PUBLIC.addSubnet('203.0.113.0', 24, 'ipv4'); // documentation
+NOT_PUBLIC.addSubnet('::', 96, 'ipv6'); // unspecified, loopback and deprecated IPv4-compatible ::a.b.c.d
+NOT_PUBLIC.addSubnet('64:ff9b::', 96, 'ipv6'); // NAT64 well-known prefix (embeds an IPv4 address)
+NOT_PUBLIC.addSubnet('64:ff9b:1::', 48, 'ipv6'); // NAT64 local-use prefix
+NOT_PUBLIC.addSubnet('2001::', 32, 'ipv6'); // Teredo
+NOT_PUBLIC.addSubnet('2001:db8::', 32, 'ipv6'); // documentation
+NOT_PUBLIC.addSubnet('2002::', 16, 'ipv6'); // 6to4 (embeds an IPv4 address)
+NOT_PUBLIC.addSubnet('fec0::', 10, 'ipv6'); // deprecated site-local
 NOT_PUBLIC.addSubnet('fe80::', 10, 'ipv6');
 NOT_PUBLIC.addSubnet('ff00::', 8, 'ipv6');
 

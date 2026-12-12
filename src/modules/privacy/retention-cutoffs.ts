@@ -17,6 +17,8 @@ export const PUSH_SUBSCRIPTION_STALE_DAYS = 30;
 export interface RetentionCutoffs {
   /** Orders created before this lose the guest's personal data */
   orders: Date;
+  /** Guests with no sign-in and no order since this are anonymized (the same ORDER_PII_RETENTION_DAYS) */
+  guests: Date;
   /** staff_auth_event rows created before this are deleted */
   staffAuthEvents: Date;
   /** staff_session rows that expired before this are deleted */
@@ -44,10 +46,12 @@ export function retentionCutoffs(
   env: NodeJS.ProcessEnv = process.env,
 ): RetentionCutoffs {
   const before = (d: number) => new Date(now.getTime() - d * DAY_MS);
+  const orderPii = before(
+    days(env.ORDER_PII_RETENTION_DAYS, ORDER_PII_RETENTION_DEFAULT_DAYS),
+  );
   return {
-    orders: before(
-      days(env.ORDER_PII_RETENTION_DAYS, ORDER_PII_RETENTION_DEFAULT_DAYS),
-    ),
+    orders: orderPii,
+    guests: orderPii,
     staffAuthEvents: before(STAFF_AUTH_EVENT_RETENTION_DAYS),
     staffSessions: before(STAFF_SESSION_EXPIRED_GRACE_DAYS),
     customerAuthEvents: before(CUSTOMER_AUTH_EVENT_RETENTION_DAYS),

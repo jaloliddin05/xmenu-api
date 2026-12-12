@@ -12,7 +12,12 @@ import { TranslationService } from './translation.service';
 import { TranslationDto } from './dto';
 import { RateLimitService } from '../auth/services/rate-limit.service';
 import { translationIpRate, translationRate } from './translation.limits';
-import { requestCtx, type StaffRequest } from 'src/infra/http/request-helpers';
+import {
+  rateLimitKeyIp,
+  requestCtx,
+  requireStaffOrganizationId,
+  type StaffRequest,
+} from 'src/infra/http/request-helpers';
 import { AppException } from 'src/infra/errors/app-exception';
 import { StaffAccess } from 'src/modules/auth/access/staff-access.decorator';
 
@@ -28,7 +33,7 @@ export class TranslationController {
   @Post()
   @ApiOperation({
     summary:
-      'Translate menu text (owner token required; rate limited per owner, 429 rate_limited)',
+      'Translate menu text (owner token required; rate limited per owner, 429 rate_limited; daily ceilings per venue and platform, 429 translation_limit; unknown promptName, 400 validation_error)',
   })
   @HttpCode(HttpStatus.CREATED)
   async create(
@@ -41,8 +46,15 @@ export class TranslationController {
     const ipRate = translationIpRate();
     await this.rateLimit.hit([
       { key: `translation:user:${userId}`, limit, ttlSeconds },
-      { key: `translation:ip:${requestCtx(req).ip}`, ...ipRate },
+      {
+        key: `translation:ip:${rateLimitKeyIp(requestCtx(req).ip)}`,
+        ...ipRate,
+      },
     ]);
-    return await this.translationService.translate(data.text, data.promptName);
+    return await this.translationService.translate(
+      data.text,
+      data.promptName,
+      requireStaffOrganizationId(req),
+    );
   }
 }

@@ -111,7 +111,6 @@ const EXPECTED: Record<string, string> = {
   'GET /delivery/quote': 'public',
   'GET /delivery/area': 'public',
   'GET /external-services': 'orders',
-  'POST /file/upload': 'profile',
   'GET /health': 'public',
   'GET /health/ready': 'public',
   'GET /internal/tls/allow': 'public',
@@ -142,6 +141,7 @@ const EXPECTED: Record<string, string> = {
   'DELETE /organization/:id': 'venue@id',
   'GET /organization/:id': 'venue@id',
   'PUT /organization/:id': 'venue@id',
+  'PUT /organization/:id/slug': 'venue@id',
   'PUT /organization/:id/channels': 'venue@id',
   'GET /organization/:id/domains': 'venue@id',
   'POST /organization/:id/domains': 'venue@id',
@@ -225,6 +225,11 @@ const STEP_UP_EXPECTED: Record<string, string> = {
   'PUT /telegram-bot': 'telegram_bot_changed',
   'DELETE /user/:id': 'account_deleted',
   'POST /order/:id/refund/manual': 'refund_marked_manual',
+  'POST /organization/:id/staff': 'operator_invited',
+  'POST /organization/:id/staff/:memberId/disable': 'operator_revoked',
+  'POST /organization/:id/domains': 'domain_added',
+  'POST /organization/:id/domains/:domainId/verify': 'domain_verified',
+  'PUT /organization/:id/slug': 'slug_changed',
 };
 
 const key = (r: RouteInfo) => `${r.method} ${r.path}`;
@@ -365,7 +370,7 @@ describe('staff access matrix', () => {
       const req = request(app.getHttpServer())[method](pathFor(r));
       if (user) void req.set('Authorization', `Bearer ${staffToken(user)}`);
       if (user && stepUp && r.stepUp)
-        void req.set('X-Step-Up-Token', stepUpToken(user));
+        void req.set('X-Step-Up-Token', stepUpToken(user, r.stepUp));
       return ['GET', 'DELETE'].includes(r.method) ? req : req.send({});
     };
 
@@ -379,30 +384,38 @@ describe('staff access matrix', () => {
       expect(calls).toHaveLength(0);
     });
 
-    it('the owner without a step-up, or with one of another login or user: 403 step_up_required on critical routes, nothing reached', async () => {
+    it('the owner without a step-up, or with one of another login, user or action: 403 step_up_required on critical routes, nothing reached', async () => {
       const critical = staff.filter((r) => r.stepUp);
       expect(critical).toHaveLength(Object.keys(STEP_UP_EXPECTED).length);
-      const variants: [string, string | undefined][] = [
-        ['none', undefined],
-        ['other login', stepUpToken('owner', 'sid-another-login')],
-        ['other user', stepUpToken('foreign')],
-        ['garbage', 'not-a-token'],
-        ['access token', staffToken('owner')],
-      ];
-      for (const r of critical)
+      for (const r of critical) {
+        const action = r.stepUp!;
+        const other =
+          action === 'account_deleted'
+            ? 'organization_deleted'
+            : 'account_deleted';
+        const variants: [string, string | undefined][] = [
+          ['none', undefined],
+          ['other login', stepUpToken('owner', action, 'sid-another-login')],
+          ['other user', stepUpToken('foreign', action)],
+          ['other action', stepUpToken('owner', other)],
+          ['garbage', 'not-a-token'],
+          ['access token', staffToken('owner')],
+        ];
         for (const [name, token] of variants) {
           calls.length = 0;
           const req = send(r, 'owner', false);
           if (token) void req.set('X-Step-Up-Token', token);
           const res = await req;
-          expect([label(r), name, res.status, res.body.code]).toEqual([
+          expect([
             label(r),
             name,
-            403,
-            'step_up_required',
-          ]);
+            res.status,
+            res.body.code,
+            res.body.details,
+          ]).toEqual([label(r), name, 403, 'step_up_required', { action }]);
           expect([label(r), name, calls.length]).toEqual([label(r), name, 0]);
         }
+      }
     });
 
     it('a disabled operator: 401 everywhere, nothing reached', async () => {

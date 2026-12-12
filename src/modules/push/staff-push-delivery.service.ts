@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { errorMessage } from 'src/infra/helper/error-text';
 import { PrismaService } from 'src/modules/_prisma/prisma.service';
 import type { StaffPushEvent } from './staff-push-texts';
 import { WEB_PUSH_SENDER, type PushSender } from './web-push.sender';
@@ -18,6 +19,9 @@ export interface StaffPushJob {
 
 /** The push service keeps a message this long; a later one about the order replaces it (topic). */
 export const STAFF_PUSH_TTL_SECONDS = 300;
+
+/** All sends of one job must be done by then; the rest is retried. */
+export const STAFF_PUSH_DEADLINE_MS = 15_000;
 
 /** Topic of the order's messages: base64url, at most 32 characters (a UUID without dashes). */
 export const orderTopic = (orderId: string) => orderId.replace(/-/g, '');
@@ -84,8 +88,38 @@ export class StaffPushDelivery {
       select: { id: true, endpoint: true, p256dh: true, auth: true },
     });
     const payload = staffPushPayload(job);
-    const retry: string[] = [];
-    for (const sub of subscriptions) {
+    // All at once under one deadline: a push service that never answers must not hold the worker slot (audit B-03).
+    // Whoever is not done by then is retried like a temporary failure.
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), STAFF_PUSH_DEADLINE_MS);
+    });
+    const outcomes = await Promise.all(
+      subscriptions.map(async (sub) => {
+        const done = await Promise.race([
+          this.deliverOne(job, sub, payload),
+          deadline,
+        ]);
+        if (done === 'late') {
+          this.logger.warn(
+            `Order ${job.orderId}: push ${job.event} to subscription ${sub.id} timed out (${endpointHost(sub.endpoint)})`,
+          );
+          return sub.id;
+        }
+        return done;
+      }),
+    );
+    clearTimeout(timer);
+    return outcomes.filter((id): id is string => id !== null);
+  }
+
+  /** One subscription: its id when worth another attempt, null otherwise. Never throws. */
+  private async deliverOne(
+    job: StaffPushJob,
+    sub: { id: string; endpoint: string; p256dh: string; auth: string },
+    payload: string,
+  ): Promise<string | null> {
+    try {
       const result = await this.sender.send(sub, payload, {
         ttl: STAFF_PUSH_TTL_SECONDS,
         topic: orderTopic(job.orderId),
@@ -95,7 +129,7 @@ export class StaffPushDelivery {
           where: { id: sub.id },
           data: { last_success_at: new Date(), failure_count: 0 },
         });
-        continue;
+        return null;
       }
       if (result.kind === 'gone') {
         await this.prisma.staff_push_subscription.deleteMany({
@@ -104,7 +138,7 @@ export class StaffPushDelivery {
         this.logger.log(
           `Order ${job.orderId}: subscription ${sub.id} gone (${result.status} from ${endpointHost(sub.endpoint)}), removed`,
         );
-        continue;
+        return null;
       }
       await this.prisma.staff_push_subscription.updateMany({
         where: { id: sub.id },
@@ -113,8 +147,12 @@ export class StaffPushDelivery {
       this.logger.warn(
         `Order ${job.orderId}: push ${job.event} to subscription ${sub.id} failed (${result.status ?? 'network'} from ${endpointHost(sub.endpoint)})`,
       );
-      if (result.kind === 'retry') retry.push(sub.id);
+      return result.kind === 'retry' ? sub.id : null;
+    } catch (e) {
+      this.logger.warn(
+        `Order ${job.orderId}: push to subscription ${sub.id} errored: ${errorMessage(e)}`,
+      );
+      return sub.id;
     }
-    return retry;
   }
 }

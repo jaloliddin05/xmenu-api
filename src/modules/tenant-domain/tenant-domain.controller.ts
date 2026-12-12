@@ -34,6 +34,7 @@ import {
 import { TenantDomainService } from './tenant-domain.service';
 import { AppException } from 'src/infra/errors/app-exception';
 import { StaffAccess } from 'src/modules/auth/access/staff-access.decorator';
+import { StepUp } from 'src/modules/auth/step-up/step-up.decorator';
 
 /** Owner (dashboard): the venue's own domains for the delivery site. */
 @ApiTags('Organization domains')
@@ -77,6 +78,7 @@ export class TenantDomainController {
   }
 
   @StaffAccess('venue', { orgParam: 'id' })
+  @StepUp('domain_added')
   @Post(':id/domains')
   @ApiOperation({
     summary:
@@ -106,6 +108,7 @@ export class TenantDomainController {
   }
 
   @StaffAccess('venue', { orgParam: 'id' })
+  @StepUp('domain_verified')
   @Post(':id/domains/:domainId/verify')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

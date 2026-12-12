@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { rateLimitKeyIp } from 'src/infra/http/request-helpers';
 import type Redis from 'ioredis';
 import { createHash, randomBytes } from 'crypto';
 import { LiveEventBus } from 'src/modules/live/live-event-bus';
@@ -141,7 +142,11 @@ export class TelegramVerificationService {
     if (mode === 'code' && !dto.phone) throw new AppException('invalid_phone');
 
     const rules: RateRule[] = [
-      { key: `tgv:rl:ip:${ctx.ip}`, limit: 20, ttlSeconds: 3600 },
+      {
+        key: `tgv:rl:ip:${rateLimitKeyIp(ctx.ip)}`,
+        limit: 20,
+        ttlSeconds: 3600,
+      },
     ];
     if (dto.phone)
       rules.push({
@@ -201,7 +206,11 @@ export class TelegramVerificationService {
   ): Promise<TelegramStatusResult> {
     await this.rateLimit.hit([
       { key: `tgv:poll:${sessionId}`, limit: 200, ttlSeconds: 300 },
-      { key: `tgv:poll:ip:${ctx.ip}`, limit: 600, ttlSeconds: 900 },
+      {
+        key: `tgv:poll:ip:${rateLimitKeyIp(ctx.ip)}`,
+        limit: 600,
+        ttlSeconds: 900,
+      },
     ]);
 
     const session = await this.load(sessionId);

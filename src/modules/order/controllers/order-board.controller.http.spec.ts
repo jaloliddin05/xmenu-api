@@ -435,7 +435,12 @@ describe('refunds that wait for a person (docs/PAYMENTS.md, 4.5)', () => {
       .post(`/order/${ORDER}/refund/manual`)
       .set('Authorization', `Bearer ${staffToken('operator')}`);
     return (
-      stepUp ? r.set('X-Step-Up-Token', stepUpToken('operator')) : r
+      stepUp
+        ? r.set(
+            'X-Step-Up-Token',
+            stepUpToken('operator', 'refund_marked_manual'),
+          )
+        : r
     ).send(body);
   };
 

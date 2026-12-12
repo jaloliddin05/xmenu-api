@@ -93,6 +93,35 @@ describe('LiveStreamService', () => {
     b.disconnect();
   });
 
+  it('a public client that does not read (write() false) is closed; staff and guest streams are kept (audit B-11)', async () => {
+    const slow = fakeHttp();
+    await streams.serve(slow.req, slow.res, {
+      audience: 'public',
+      orgId: ORG,
+      limits: {},
+    });
+    expect(streams.gauges.public).toBe(1);
+    (slow.res.write as jest.Mock).mockReturnValue(false);
+    // an event of the same millisecond as `ready` counts as already sent
+    await new Promise((r) => setTimeout(r, 5));
+    await bus.publish(ORG, {
+      type: 'content.changed',
+      data: { scopes: ['menu'], target: 'qr' },
+      to: ['public'],
+    });
+    await flush();
+    expect(slow.ended()).toBe(true);
+    expect(streams.gauges.public).toBe(0);
+
+    const staff = await openStaff();
+    (staff.res.write as jest.Mock).mockReturnValue(false);
+    await new Promise((r) => setTimeout(r, 5));
+    await bus.publish(ORG, { type: 'org.changed', data: {}, to: ['staff'] });
+    await flush();
+    expect(staff.ended()).toBe(false);
+    staff.disconnect();
+  });
+
   it('a deleted venue closes its streams with `bye org_deleted`, other venues keep theirs', async () => {
     const own = await openStaff();
     const h = fakeHttp();
