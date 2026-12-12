@@ -1,5 +1,45 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsArray, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
+import { LANGS } from 'src/infra/http/request-helpers';
+import {
+  MAX_TITLE_LENGTH,
+  MAX_TRANSLATIONS,
+} from 'src/modules/product/dto/menu-limits';
+
+export class CreateCategoryTranslationDto {
+  // The dashboard sends back the id and stale flag it read; the service matches by lang and ignores both
+  @ApiProperty({ description: 'ignored', required: false })
+  @IsOptional()
+  @IsString()
+  readonly id?: string;
+
+  @ApiProperty({ description: 'ignored', required: false })
+  @IsOptional()
+  @IsBoolean()
+  readonly stale?: boolean;
+
+  @ApiProperty({ example: 'Salads' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(MAX_TITLE_LENGTH)
+  readonly title: string;
+
+  @ApiProperty({ example: 'en', enum: LANGS })
+  @IsIn(LANGS)
+  readonly lang: string;
+}
 
 export class CreateCategoryDto {
   @ApiProperty({
@@ -20,8 +60,11 @@ export class CreateCategoryDto {
     ],
     required: false,
   })
-  @IsNotEmpty()
   @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(MAX_TRANSLATIONS)
+  @ValidateNested({ each: true })
+  @Type(() => CreateCategoryTranslationDto)
   translations: CreateCategoryTranslationDto[];
 
   @ApiProperty({
@@ -32,28 +75,6 @@ export class CreateCategoryDto {
   @IsOptional()
   @IsString()
   readonly organization_id?: string;
-}
-
-export class CreateCategoryTranslationDto {
-  id?: string;
-
-  @ApiProperty({
-    description: `title`,
-    example: '',
-    required: false,
-  })
-  @IsNotEmpty()
-  @IsString()
-  readonly title: string;
-
-  @ApiProperty({
-    description: `key`,
-    example: '',
-    required: false,
-  })
-  @IsNotEmpty()
-  @IsString()
-  readonly lang: string;
 }
 
 export default CreateCategoryDto;

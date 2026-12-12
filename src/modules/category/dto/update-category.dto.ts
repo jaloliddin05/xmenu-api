@@ -1,5 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsArray, IsOptional } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsOptional,
+  ValidateNested,
+} from 'class-validator';
+import { MAX_TRANSLATIONS } from 'src/modules/product/dto/menu-limits';
 import { CreateCategoryTranslationDto } from './create-category.dto';
 
 export class UpdateCategoryDto {
@@ -26,6 +33,9 @@ export class UpdateCategoryDto {
   })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(MAX_TRANSLATIONS)
+  @ValidateNested({ each: true })
+  @Type(() => CreateCategoryTranslationDto)
   translations: CreateCategoryTranslationDto[];
 }
 
