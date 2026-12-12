@@ -900,9 +900,14 @@ Payme Business, только если задан `PAYME_CABINET_URL`.
 | POST | `/push/subscriptions` `{ endpoint, keys: { p256dh, auth }, userAgent?, branchIds? }` | `204`; тело = `PushSubscription.toJSON()` + `navigator.userAgent` + выбор филиалов устройства |
 | DELETE | `/push/subscriptions` `{ endpoint }` | `204` |
 
-- Право `orders` (владелец и оператор). `endpoint` только `https`, до 1000 символов; ключи base64url; лишние поля → `400`.
-- Подписка одна на `endpoint`: повторная подписка обновляет ключи; другой сотрудник, вошедший в том же браузере,
-  забирает её себе (уведомления получает тот, кто вошёл сейчас).
+- Право `orders` (владелец и оператор). `endpoint` только `https` на хосте push-сервиса браузера: `fcm.googleapis.com`,
+  `*.push.services.mozilla.com`, `*.notify.windows.com`, `web.push.apple.com` (точное имя или поддомен), без логина и
+  порта, до 1000 символов; другой адрес → `400 validation_error` (поле `endpoint`). Ключи base64url; лишние поля → `400`.
+  Сервер отправляет только на адреса, которые разрешаются в публичные IP.
+- Подписка одна на `endpoint`: повторная подписка тем же сотрудником обновляет ключи. `endpoint`, который уже
+  принадлежит другому сотруднику или заведению → `403 forbidden` (дашборд снимает подписку при выходе). Лимиты: 10
+  подписок на сотрудника (старейшая подписка этого сотрудника удаляется) и 50 на заведение (то же; если у сотрудника
+  нет более старых, `429 rate_limited`, новая не сохраняется).
 - Филиал устройства: `branchIds` (до 50 уникальных UUID филиалов своего заведения; пусто или нет поля = все филиалы).
   Привязки оператора к филиалу нет: фильтр хранится у устройства (`branch_ids` в подписке), заказ филиала X приходит
   подпискам с пустым списком или со списком, где есть X. `POST` задаёт состояние устройства целиком: повторный запрос
@@ -997,7 +1002,7 @@ data: {"reason":"token_expired"}
 - Ошибки до открытия потока — обычные JSON-ошибки: `401`, `404 not_found` (филиал другого заведения, неизвестная или
   истёкшая сессия проверки), `400 validation_error` (`branchId` не UUID), `429 rate_limited` с `retryAfter`.
 - Лимиты на процесс API: 5 потоков на сотрудника, 3 на гостя заведения, 50 потоков сотрудников на IP; у
-  `/events/guest` свой счёт IP: `LIVE_GUEST_IP_LIMIT` (1000, страницы заказов гостей за одним адресом оператора); у `/events/public` свои: `LIVE_PUBLIC_IP_LIMIT` (1000 на IP, мобильные операторы делят адрес) и общий потолок `LIVE_PUBLIC_MAX_STREAMS` (5000 на процесс); сверх лимита `429 rate_limited` с `retryAfter`, клиент молча повторяет через 5 минут.
+  `/events/guest` свой счёт IP: `LIVE_GUEST_IP_LIMIT` (1000, страницы заказов гостей за одним адресом оператора); у `/events/public` свои: `LIVE_PUBLIC_IP_LIMIT` (1000 на IP, мобильные операторы делят адрес) и общий потолок `LIVE_PUBLIC_MAX_STREAMS` (5000 на процесс); сверх лимита `429 rate_limited` с `retryAfter`, клиент молча повторяет через 5 минут. Публичный поток, который не читает (буфер сокета переполнен, `write()` вернул `false`), сервер закрывает; клиент переподключается и перечитывает данные.
 - Поток не держит транзакций и соединений с БД; после открытия ничего не читает.
 
 | Событие | Поток | `data` | Когда |
@@ -2196,7 +2201,11 @@ posNumber, posStatus, courierName, attempts, sentAt, manualAt, deliveredPush }`.
 - `POST /translation`: только с токеном владельца. Лимит на пользователя: `TRANSLATION_RATE_LIMIT` запросов за
   `TRANSLATION_RATE_WINDOW_SECONDS` (по умолчанию 30 за 600 с) и отдельный лимит на IP клиента (все владельцы за ним):
   `TRANSLATION_IP_RATE_LIMIT` за `TRANSLATION_IP_RATE_WINDOW_SECONDS` (60 за 600 с); сверх любого лимита `429` с
-  `code: rate_limited` и `retryAfter`.
+  `code: rate_limited` и `retryAfter`. Суточные потолки (сутки по Ташкенту): `TRANSLATION_DAILY_LIMIT_TENANT` на
+  заведение (200) и `TRANSLATION_DAILY_LIMIT_PLATFORM` на платформу (2000), на 80% одна тревога в ops-чат за сутки,
+  сверх потолка `429 translation_limit` с `retryAfter` до полуночи по Ташкенту и ещё одна тревога. Неизвестный
+  `promptName` → `400 validation_error` (поле `promptName`, код `unknown_prompt`), запрос к модели не уходит и потолок не
+  тратится; ответ модели ограничен 1500 токенами.
   `text` до `TRANSLATION_MAX_TEXT` символов (2000), `promptName` до 100: иначе `400`. Сбой модели:
   `502 translation_failed`. Без `OPENAI_API_KEY` бэкенд стартует, а перевод отвечает `503 platform_misconfigured` (`feature: translation`).
 - `GET /application`: только платформенные администраторы (`PLATFORM_ADMIN_USER_IDS`, пусто = никто): остальным `403`.

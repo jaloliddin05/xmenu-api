@@ -13,6 +13,11 @@ import {
   RevalidateRoute,
 } from './revalidate-job';
 
+/** A front-end that does not answer in this time fails the attempt (the job is retried by the queue). */
+export const REVALIDATE_TIMEOUT_MS = 10_000;
+/** Jobs of different tenants run side by side: one slow front-end does not hold the rest. */
+export const REVALIDATE_CONCURRENCY = 5;
+
 /** What an open guest page refetches after a change of this kind (content.changed). */
 export const CONTENT_SCOPES: Record<RevalidateRoute, string[]> = {
   menu: ['menu'],
@@ -60,7 +65,9 @@ export class RevalidateProcessor implements OnModuleDestroy {
         }
 
         try {
-          const response = await axios.post(request.url, request.body);
+          const response = await axios.post(request.url, request.body, {
+            timeout: REVALIDATE_TIMEOUT_MS,
+          });
           if (response.status !== 200)
             throw new Error(`Unexpected status: ${response.status}`);
           await this.refreshed(data);
@@ -70,7 +77,7 @@ export class RevalidateProcessor implements OnModuleDestroy {
           throw error;
         }
       },
-      { connection: redisConfig },
+      { connection: redisConfig, concurrency: REVALIDATE_CONCURRENCY },
     );
 
     this.worker.on('completed', (job) => {

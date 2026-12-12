@@ -12,6 +12,8 @@ import {
 /** A burst of edits within this time makes one job. */
 export const REVALIDATE_DELAY_MS = 1000;
 export const REVALIDATE_ATTEMPTS = 12;
+/** Failed jobs are kept this long for diagnosis, then removed (they used to pile up in Redis for ever). */
+export const REVALIDATE_FAILED_KEEP_SECONDS = 7 * 24 * 3600;
 
 @Injectable()
 export class RevalidateService implements OnModuleDestroy {
@@ -24,7 +26,7 @@ export class RevalidateService implements OnModuleDestroy {
       attempts: REVALIDATE_ATTEMPTS,
       backoff: { type: 'exponential', delay: 30 * 1000 },
       removeOnComplete: true,
-      removeOnFail: false,
+      removeOnFail: { age: REVALIDATE_FAILED_KEEP_SECONDS },
     },
   });
 

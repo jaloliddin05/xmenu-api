@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import * as webPush from 'web-push';
 import { FakeRedis } from 'src/infra/redis/redis.fake';
 import {
+  STAFF_PUSH_DEADLINE_MS,
   StaffPushDelivery,
   orderTopic,
   staffPushPayload,
@@ -307,6 +308,50 @@ describe('StaffPushDelivery', () => {
       .filter((c) => c[0].data.failure_count?.increment === 1)
       .map((c) => c[0].where.id);
     expect(counted).toEqual(['bad', 'busy']);
+  });
+
+  it('sends to all subscriptions at once, not one after another (audit B-03)', async () => {
+    const s = setup({ a: { kind: 'sent' }, b: { kind: 'sent' } });
+    let running = 0;
+    let peak = 0;
+    s.sender.send.mockImplementation(async () => {
+      peak = Math.max(peak, ++running);
+      await new Promise((r) => setTimeout(r, 10));
+      running--;
+      return { kind: 'sent' } as PushSendResult;
+    });
+    expect(await s.delivery.deliver(job)).toEqual([]);
+    expect(peak).toBe(2);
+  });
+
+  it('a push service that never answers is cut off at the job deadline and retried; the others still count', async () => {
+    jest.useFakeTimers();
+    try {
+      const s = setup({ hang: { kind: 'sent' }, ok: { kind: 'sent' } });
+      s.sender.send.mockImplementation(async (t: { endpoint: string }) =>
+        t.endpoint.endsWith('/hang')
+          ? new Promise<PushSendResult>(() => undefined)
+          : ({ kind: 'sent' } as PushSendResult),
+      );
+      const done = s.delivery.deliver(job);
+      await jest.advanceTimersByTimeAsync(STAFF_PUSH_DEADLINE_MS);
+      expect(await done).toEqual(['hang']);
+      const ok = s.prisma.staff_push_subscription.updateMany.mock.calls.map(
+        (c) => c[0].where.id,
+      );
+      expect(ok).toEqual(['ok']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a sender that throws is retried for that subscription only', async () => {
+    const s = setup({ boom: { kind: 'sent' }, ok: { kind: 'sent' } });
+    s.sender.send.mockImplementation(async (t: { endpoint: string }) => {
+      if (t.endpoint.endsWith('/boom')) throw new Error('socket');
+      return { kind: 'sent' } as PushSendResult;
+    });
+    expect(await s.delivery.deliver(job)).toEqual(['boom']);
   });
 
   it('a device gets the orders of the branches it follows; one that chose none gets all', async () => {

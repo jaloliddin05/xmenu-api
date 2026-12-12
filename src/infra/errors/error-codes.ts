@@ -191,6 +191,12 @@ export const ERROR_CODES = spec({
     when: 'Исчерпан суточный лимит SMS платформы или заведения; `retryAfter` до полуночи по Ташкенту',
     retryAfter: true,
   },
+  translation_limit: {
+    status: 429,
+    message: 'Daily translation limit reached',
+    when: 'Исчерпан суточный лимит автоперевода заведения или платформы; `retryAfter` до полуночи по Ташкенту',
+    retryAfter: true,
+  },
   telegram_unavailable: {
     status: 503,
     message: 'Telegram verification is unavailable',

@@ -32,7 +32,7 @@ Env: см. `.env.example` (полный; тест сверяет его со с�
 `SMS_DAILY_LIMIT_TENANT` (суточные потолки SMS, в production обязательны), `DEVSMS_API_KEY` + `DEVSMS_BASE_URL` +
 `DEVSMS_WEBHOOK_SECRET` + `SMS_BALANCE_ALERT_THRESHOLD` (провайдер devsms, раздел «SMS»), `SWAGGER_ENABLED`,
 `MINIAPP_URL`, `CLICK_MERCHANT_API_BASE_URL` (база Merchant API Click для возвратов, `payment/domain/click-api-url.ts`; фейк в
-тестах, в production только `https://api.click.uz`), `UPLOAD_MAX_BYTES`, `PLATFORM_ADMIN_USER_IDS`, `TRANSLATION_*`, `OPENAI_API_KEY` (необязателен: без него
+тестах, в production только `https://api.click.uz`), `UPLOAD_MAX_BYTES`, `PLATFORM_ADMIN_USER_IDS`, `TRANSLATION_*` (в т. ч. суточные потолки `TRANSLATION_DAILY_LIMIT_*`, `TranslationBudgetService`), `OPENAI_API_KEY` (необязателен: без него
 `/translation` → `503 platform_misconfigured`, `feature: translation`), `NEXT_PUBLIC_URL` + `REVALIDATE_SECRET` (QR),
 `CLIENT_REVALIDATE_URL` + `CLIENT_REVALIDATE_SECRET` (сайт доставки), `DELIVERY_URL_TEMPLATE` (адрес Mini App для кнопки бота),
 `PLATFORM_DOMAIN` (`xmenu.uz`; в dev `localhost`), `DOMAIN_VERIFY_SKIP` (только dev), `DOMAIN_VERIFY_DNS_SERVERS` (DNS проверки доменов, фейк в e2e), `STAFF_REFRESH_TTL_DAYS`,
@@ -277,7 +277,7 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
 - Web push сотрудникам (модуль `push`, `docs/API.md`, «Web push сотрудникам»): эффект `placed` (новый заказ) и
   `staff_push` (проблема у двери; «Не могу доставить» только от курьера) → `StaffPushService.notify` → очередь
   `staff-push` (`BullStaffPushQueue`, библиотека `web-push`). В payload только номер, тип, число позиций, сумма и id
-  заказа, никаких ПДн гостя (уведомления идут через Google, Mozilla, Apple). Дедупликация по событию и `version` заказа
+  заказа, никаких ПДн гостя (уведомления идут через Google, Mozilla, Apple). `endpoint` подписки только хосты push-сервисов (`push/push-endpoint.ts`), отправка через `publicOnlyLookup`, лимит 10 на сотрудника и 50 на заведение, доставка по подпискам параллельно с общим сроком 15 с на задание. Дедупликация по событию и `version` заказа
   (SET NX). Подписки удаляют 404/410 push-сервиса, сброс пароля и отключение сотрудника
   (`PushSubscriptionService.removeAllForUser`), выход: дашборд (`DELETE /push/subscriptions`) и задача сроков хранения
   (мёртвые: 10 неудач или 30 дней без успеха при ошибках; 403 считается ошибкой, не удалением). Филиал устройства:
@@ -325,7 +325,7 @@ test, `npm run openapi` + `git diff --exit-code docs/`, `format:check`, `lint` �
   `X-Dashboard-Min-Version` на всех ответах (middleware в `configureErrorHandling`, CORS его отдаёт) и `ready` потока staff
   (`dashboardMinVersion`); дашборд старее обновляется сам.
 - Сервисы получают `LiveEventBus` через `@Optional()`: спеки со старыми конструкторами не меняются; без шины события не шлются.
-- Лимиты потоков на процесс (`LIVE_LIMITS`): 5 на сотрудника, 3 на гостя, 50 потоков сотрудников на IP; гостевые потоки считают IP отдельно (`LIVE_GUEST_IP_LIMIT`, 1000, `guestStreamIpLimit`); публичные потоки отдельно (`publicStreamLimits`: `LIVE_PUBLIC_IP_LIMIT` 1000 на IP из-за CGNAT и `LIVE_PUBLIC_MAX_STREAMS` 5000 на процесс). Раз в 5 минут строка `live streams …` в лог.
+- Лимиты потоков на процесс (`LIVE_LIMITS`): 5 на сотрудника, 3 на гостя, 50 потоков сотрудников на IP; гостевые потоки считают IP отдельно (`LIVE_GUEST_IP_LIMIT`, 1000, `guestStreamIpLimit`); публичные потоки отдельно (`publicStreamLimits`: `LIVE_PUBLIC_IP_LIMIT` 1000 на IP из-за CGNAT и `LIVE_PUBLIC_MAX_STREAMS` 5000 на процесс). Публичный поток с переполненным буфером (`write() === false`) закрывается. Раз в 5 минут строка `live streams …` в лог.
 
 ## Интеграция с кассой (iiko)
 Контракт: `docs/API.md`, «Интеграция с кассой (iiko)» и «Передача заказа в iiko»; спецификация `../docs/IIKO.md`.
