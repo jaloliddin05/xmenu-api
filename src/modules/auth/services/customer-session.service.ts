@@ -13,6 +13,10 @@ import {
 } from './customer-auth-event.service';
 import { AppException } from 'src/infra/errors/app-exception';
 import { LiveEventBus } from 'src/modules/live/live-event-bus';
+import {
+  denyCustomerSid,
+  isCustomerSidDenied,
+} from 'src/modules/customer/services/customer-sid-denylist';
 
 type Db = Prisma.TransactionClient | PrismaService;
 
@@ -40,17 +44,12 @@ export class CustomerSessionService {
   // ---------- denylist (access'ni darhol bekor qilish) ----------
 
   async denySid(sid: string): Promise<void> {
-    await this.redis.set(
-      `sid:revoked:${sid}`,
-      '1',
-      'EX',
-      this.cfg.accessTtlSeconds,
-    );
+    await denyCustomerSid(this.redis, sid, this.cfg.accessTtlSeconds);
     await this.live?.revoke('guest', sid);
   }
 
-  async isSidDenied(sid: string): Promise<boolean> {
-    return (await this.redis.exists(`sid:revoked:${sid}`)) === 1;
+  isSidDenied(sid: string): Promise<boolean> {
+    return isCustomerSidDenied(this.redis, sid);
   }
 
   // ---------- yaratish ----------

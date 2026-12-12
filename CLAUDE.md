@@ -768,15 +768,25 @@ Asia/Tashkent. `SMS_PROVIDER` отдаёт `BudgetedSmsProvider` поверх в
 
 ## Персональные данные
 Контракт: `docs/API.md`, «Удаление аккаунта гостя и сроки хранения»; факты для юриста: `../docs/PRIVACY-FACTS.md`.
-- Столбцы с ПДн гостя в заказе (`phone`, `comment`, `address_snapshot`, `guest_telegram_id`, `guest_telegram_bot_id`) и
-  в госте (`phone`, `name`, `telegram_id`, `language`) обнуляет один сервис `CustomerAnonymizerService`
-  (`customer/services/`): его зовут `DELETE /customers/me`, задача сроков и скрипт `npm run privacy:delete-guest`
-  (по умолчанию пробный запуск, `--apply` пишет). Состав, суммы, статусы и даты заказа остаются.
+- ПДн гостя знает один файл `customer/services/customer-anonymizer.service.ts`: столбцы заказа (`ORDER_PII_CLEARED`/
+  `ORDER_HAS_PII`: `phone`, `comment`, `address_snapshot`, `guest_telegram_*`, `door_problem_reason`, `refund_note`),
+  условные в `clearOrderPii` (`cancel_reason` кроме кодов `SYSTEM_CANCEL_REASONS` из `order-state-machine.ts`, причина
+  `restaurant` в `order_status_event.note`, текст после `refund_manual_done:`, `pos_order.street_id`/`house`) и гостя
+  (`GUEST_PII_CLEARED`, `anonymizeGuests`: адреса и сессии удаляются). Их зовут `DELETE /customers/me`
+  (`GuestDeletionService`), задача сроков и скрипт `npm run privacy:delete-guest` (по умолчанию пробный запуск,
+  `--apply` пишет). Состав, суммы, статусы, даты и коды заказа остаются. Новый код причины отмены или заметки
+  журнала, который пишет платформа, добавь в `SYSTEM_CANCEL_REASONS`, иначе обезличивание его сотрёт.
+- После удаления гостя (коммит) его живые `sid` идут в денилист `sid:revoked:<sid>` (`customer-sid-denylist.ts`, общий
+  с `CustomerSessionService`), токен сразу 401; id обезличенных заказов (удаление и задача сроков) уходят в очередь
+  `guest-message-erasure` (`GuestMessageErasureQueue` ставит по имени очереди, обработчик в `privacy`): карточка чата
+  филиала и карточки курьеров правятся на «Данные гостя удалены» (best effort, повтор только при 429, 5xx, обрыве).
+  Новое сообщение бота с ПДн гостя хранит свой `message_id` и правится там же.
 - Ежедневная задача `privacy-retention` (`modules/privacy`, 03:00 `Asia/Tashkent`, `upsertJobScheduler` с `pattern` и
-  `tz`): завершённые заказы старше `ORDER_PII_RETENTION_DAYS`, `staff_auth_event` и `customer_auth_event` старше 90 дней,
+  `tz`): заказы в любом статусе старше `ORDER_PII_RETENTION_DAYS`, гости без входа и заказов дольше того же срока
+  (`inactiveGuest`), `staff_auth_event` и `customer_auth_event` старше 90 дней,
   истёкшие `staff_session` и `customer_session` (7 дней), `sms_message` старше 90 дней, `application` старше `APPLICATION_RETENTION_DAYS`, мёртвые `staff_push_subscription`; пакетами, идемпотентно.
-- Правило: новое поле с ПДн = обезличивание в `CustomerAnonymizerService` (список `ORDER_PII_CLEARED`/`ORDER_HAS_PII`
-  или сервис гостя) **и** срок хранения в `privacy`, в том же PR. Читатели таких полей допускают `null`.
+- Правило: новое поле с ПДн = обезличивание в `CustomerAnonymizerService` (список `ORDER_PII_CLEARED`/`ORDER_HAS_PII`,
+  `clearOrderPii` или `GUEST_PII_CLEARED`) **и** срок хранения в `privacy`, в том же PR. Читатели таких полей допускают `null`.
 - Отметку о согласии с политикой бэкенд не хранит (ждёт решения юриста).
 - `DELETE /organization/:id` удаляет заведение каскадом, вместе с заказами (проверено на PostgreSQL:
   `organization-delete.db.spec.ts`). При незавершённых заказах (`ACTIVE_STATUSES`) `409 has_active_orders`; проверка в

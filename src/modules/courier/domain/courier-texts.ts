@@ -60,6 +60,8 @@ export interface CourierTexts {
   notAvailable: string;
   // short events
   unassigned: (n: number) => string;
+  /** The card of an order whose guest deleted the account or whose personal data expired */
+  guestDataErased: (n: number) => string;
   // delivery timers
   pickupReminder: (n: number) => string;
   doorWaitOver: (n: number) => string;
@@ -156,6 +158,7 @@ export const COURIER_TEXTS: Record<CourierLang, CourierTexts> = {
     notYours: 'Это не ваш заказ',
     notAvailable: 'Сейчас это действие недоступно',
     unassigned: (n) => `Заказ №${n} снят с вас`,
+    guestDataErased: (n) => `Заказ №${n}\nДанные гостя удалены`,
     pickupReminder: (n) =>
       `⏰ Заказ №${n} готов и ждёт вас. Заберите его и нажмите «Забрал».`,
     doorWaitOver: (n) =>
@@ -231,6 +234,7 @@ export const COURIER_TEXTS: Record<CourierLang, CourierTexts> = {
     notYours: 'Bu sizning buyurtmangiz emas',
     notAvailable: 'Hozir bu amal mavjud emas',
     unassigned: (n) => `№${n} buyurtma sizdan olindi`,
+    guestDataErased: (n) => `№${n} buyurtma\nMehmon ma'lumotlari o'chirildi`,
     pickupReminder: (n) =>
       `⏰ №${n} buyurtma tayyor va sizni kutmoqda. Uni olib, «Oldim» tugmasini bosing.`,
     doorWaitOver: (n) =>
@@ -306,6 +310,7 @@ export const COURIER_TEXTS: Record<CourierLang, CourierTexts> = {
     notYours: 'This is not your order',
     notAvailable: 'This action is not available now',
     unassigned: (n) => `Order #${n} was taken off you`,
+    guestDataErased: (n) => `Order #${n}\nGuest data deleted`,
     pickupReminder: (n) =>
       `⏰ Order #${n} is ready and waiting for you. Pick it up and press "Picked up".`,
     doorWaitOver: (n) =>

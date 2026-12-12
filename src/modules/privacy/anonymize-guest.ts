@@ -32,6 +32,13 @@ export interface AnonymizeGuestDeps {
     customerId: string,
     opts: { dryRun: boolean },
   ) => Promise<AnonymizeGuestResult>;
+  /**
+   * After an applied deletion: the guest's logins on the denylist and the bot messages queued for editing (both in
+   * Redis). A string says why it could not be done; the anonymization itself is committed either way.
+   */
+  afterCommit?: (
+    r: AnonymizeGuestResult,
+  ) => Promise<{ revoked: number; queued: number } | string>;
 }
 
 /**
@@ -54,16 +61,26 @@ export async function runAnonymizeGuest(
     dryRun: !args.apply,
   });
   const verb = r.dryRun ? 'would change' : 'changed';
-  return {
-    lines: [
-      r.dryRun ? 'DRY RUN: nothing was written, add --apply to run' : 'APPLIED',
-      `guest ${customerId} (${maskPhone(args.phone)}): ${verb}`,
-      `  addresses deleted: ${r.addresses}`,
-      `  sessions revoked: ${r.sessions}`,
-      `  auth events cleared: ${r.authEvents}`,
-      `  orders anonymized: ${r.orders}`,
-      '  the guest row loses phone, name and Telegram id',
-    ],
-    code: 0,
-  };
+  const lines = [
+    r.dryRun ? 'DRY RUN: nothing was written, add --apply to run' : 'APPLIED',
+    `guest ${customerId} (${maskPhone(args.phone)}): ${verb}`,
+    `  addresses deleted: ${r.addresses}`,
+    `  sessions revoked: ${r.sessions}`,
+    `  auth events cleared: ${r.authEvents}`,
+    `  orders anonymized: ${r.orders}`,
+    '  the guest row loses phone, name and Telegram id',
+  ];
+  if (!r.dryRun && deps.afterCommit) {
+    const after = await deps.afterCommit(r);
+    if (typeof after === 'string')
+      lines.push(
+        `  WARNING: ${after}: access tokens live until they expire, bot messages are not edited`,
+      );
+    else
+      lines.push(
+        `  logins put on the denylist: ${after.revoked}`,
+        `  orders queued for bot message editing: ${after.queued}`,
+      );
+  }
+  return { lines, code: 0 };
 }

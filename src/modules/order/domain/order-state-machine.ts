@@ -174,6 +174,19 @@ export const LIVE_STATUSES: readonly OrderStatusName[] = [
  */
 export const PAYMENT_EXPIRED_REASON = 'payment_expired';
 
+/**
+ * cancel_reason values the platform writes itself (codes, no personal data). Anything else came from a person (the
+ * operator's free text) and is cleared when the order is anonymized (customer-anonymizer.service.ts).
+ */
+export const SYSTEM_CANCEL_REASONS: readonly string[] = [
+  'declined',
+  'no_response',
+  'customer_cancelled',
+  'payment_refunded',
+  'pos_cancelled',
+  PAYMENT_EXPIRED_REASON,
+];
+
 /** Mijozning "faol buyurtma" hisobiga kiradigan holatlar (final emas). */
 export const ACTIVE_STATUSES: readonly OrderStatusName[] = [
   'awaiting_payment',
